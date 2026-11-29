@@ -31,7 +31,7 @@ std::size_t sample_center(std::size_t output, int source_size, int target_size) 
 }
 
 Dimensions fit_dimensions(Dimensions source, AVRational sample_aspect,
-    std::optional<Dimensions> viewport) {
+    std::optional<Dimensions> viewport, FitMode mode) {
   if (source.width < 1 || source.height < 1 ||
       (viewport && (viewport->width < 1 || viewport->height < 1))) {
     throw std::runtime_error("image or viewport dimensions are out of range");
@@ -40,13 +40,15 @@ Dimensions fit_dimensions(Dimensions source, AVRational sample_aspect,
 
   const auto native_width = std::max<std::int64_t>(1,
       av_rescale_rnd(source.width, sample_aspect.num, sample_aspect.den, AV_ROUND_NEAR_INF));
-  if (!viewport || (native_width <= viewport->width && source.height <= viewport->height)) {
+  if (!viewport || (mode == FitMode::shrink_only &&
+      native_width <= viewport->width && source.height <= viewport->height)) {
     return {pixel_extent(native_width), source.height};
   }
 
   const auto width_units = static_cast<std::int64_t>(source.width) * sample_aspect.num;
   const auto height_units = static_cast<std::int64_t>(source.height) * sample_aspect.den;
-  const int height = std::min(source.height, viewport->height);
+  const int height = mode == FitMode::contain ? viewport->height :
+      std::min(source.height, viewport->height);
   // Compare the limiting axes using the exact display ratio, then round down.
   if (av_rescale_rnd(height, width_units, height_units, AV_ROUND_UP) <= viewport->width) {
     return {pixel_extent(av_rescale_rnd(height, width_units, height_units, AV_ROUND_DOWN)), height};
@@ -56,8 +58,8 @@ Dimensions fit_dimensions(Dimensions source, AVRational sample_aspect,
 }
 
 RgbView fit_frame(const DisplayFrame& frame, std::optional<Dimensions> viewport,
-    std::vector<std::uint8_t>& scaled_rgb) {
-  const auto target = fit_dimensions({frame.width, frame.height}, frame.sample_aspect_ratio, viewport);
+    std::vector<std::uint8_t>& scaled_rgb, FitMode mode) {
+  const auto target = fit_dimensions({frame.width, frame.height}, frame.sample_aspect_ratio, viewport, mode);
   const auto source_size = av_image_get_buffer_size(AV_PIX_FMT_RGB24, frame.width, frame.height, 1);
   if (source_size < 0 || static_cast<std::size_t>(source_size) > frame.rgb.size()) {
     throw std::runtime_error("invalid decoded RGB buffer size");

@@ -84,11 +84,14 @@ Batch videos show a frame at about 10% of the clip with a play symbol. When the 
 ### Interactive gallery
 
 Run `si -i photos/` on Linux or macOS to keep a thumbnail grid open while you
-browse. Click a thumbnail or press Space to toggle its selection. Move with
+browse. Click a thumbnail or press Enter or Space to toggle its selection. Move with
 the arrows or `h`/`j`/`k`/`l`, and scroll with the mouse wheel, drag, or Page
 Up/Down. Tap and swipe work in terminals that forward touch as mouse events.
 
-Enter, Esc, and `q` all close the gallery and print one line of selected paths
+Press `p` or `s` to open the focused item at full terminal size. Videos and
+animated images play once, silently. Esc or `q` takes you back to the gallery.
+
+From the gallery, Esc or `q` closes it and prints one line of selected paths
 in gallery order, relative to your working directory. Paste the line after a
 command in Bash or Zsh. It uses single quotes and escapes unusual bytes so
 spaces, apostrophes, and even newlines survive. Redirect stdout with

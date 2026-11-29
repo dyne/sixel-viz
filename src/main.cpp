@@ -48,8 +48,9 @@ Options:
 
 A single video or animated GIF plays silently once. Press q or Esc to quit, or Ctrl+C to interrupt.
 Folders are scanned one level deep. Gallery columns fit the terminal width.
-In the interactive gallery, use arrows or hjkl to move and Space or click to select.
-Press Enter, Esc or q to exit and print the selected paths.
+In the interactive gallery, move with arrows or hjkl and select with Enter, Space or click.
+Press p or s for a full-terminal preview. Esc or q returns from the preview.
+From the gallery, Esc or q exits and prints the selected paths.
 Quote patterns you want si to expand. Patterns support *, ?, and bracket sets.
 Set SI_CELL_SIZE=WIDTHxHEIGHT to override the estimated terminal cell size.
 

@@ -1,5 +1,7 @@
 #include "gallery_browser.hpp"
 
+#include "fit.hpp"
+#include "playback.hpp"
 #include "terminal_playback.hpp"
 
 #include <clay.h>
@@ -11,6 +13,7 @@ extern "C" {
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdint>
@@ -21,6 +24,7 @@ extern "C" {
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
@@ -31,6 +35,14 @@ namespace si {
 namespace {
 
 namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
+using TimePoint = Clock::time_point;
+using namespace std::chrono_literals;
+
+constexpr std::string_view cancel_picture = "\030\033\\";
+constexpr std::string_view restore_cursor = "\0338";
+
+bool exit_key(const tb_event& event) { return event.key == TB_KEY_ESC || event.ch == 'q'; }
 
 void check_termbox(int result, const char* action) {
   if (result != TB_OK) throw std::runtime_error(std::string{action} + ": " + tb_strerror(result));
@@ -109,11 +121,15 @@ public:
     return resolve_viewport({{tb_width(), tb_height()}, {size.ws_xpixel, size.ws_ypixel}, {}}, fallback);
   }
 
-  tb_event next_event() const {
+  std::optional<tb_event> event_until(TimePoint deadline) const {
     for (;;) {
       check_interrupt();
+      const auto now = Clock::now();
+      if (now >= deadline) return std::nullopt;
+      const auto wait = deadline == TimePoint::max() ? 100ms :
+          std::min(100ms, std::chrono::ceil<std::chrono::milliseconds>(deadline - now));
       tb_event event{};
-      const auto result = tb_peek_event(&event, 100);
+      const auto result = tb_peek_event(&event, static_cast<int>(wait.count()));
       check_interrupt();
       if (result == TB_ERR_NO_EVENT || result == TB_ERR_NEED_MORE ||
           ((result == TB_ERR_POLL || result == TB_ERR_READ) && tb_last_errno() == EINTR)) continue;
@@ -125,18 +141,34 @@ public:
   }
 
   void draw_raster(int x, int y, std::string_view raster) const {
-    // Keep termbox2 in charge of the text screen. Restore its cursor after
-    // drawing SIXEL, which termbox2 has no cell representation for.
-    write_bytes("\0337\033[" + std::to_string(y + 1) + ";" + std::to_string(x + 1) + "H");
+    position_raster(x, y);
     write_bytes(raster);
-    write_bytes("\0338");
+    write_bytes(restore_cursor);
   }
 
+  void draw_frame(int x, int y, RgbView frame) const {
+    position_raster(x, y);
+    encode_sixel(frame, {
+      [&](std::span<const char> bytes) {
+        write_bytes({bytes.data(), bytes.size()});
+        return bytes.size();
+      },
+      [] { return true; },
+    });
+    write_bytes(restore_cursor);
+  }
+
+  void cancel_frame() const { write_bytes(cancel_picture); }
+
 private:
+  void position_raster(int x, int y) const {
+    // Restore the cursor after drawing pixels outside termbox2's text buffer.
+    write_bytes("\0337\033[" + std::to_string(y + 1) + ";" + std::to_string(x + 1) + "H");
+  }
+
   void restore() noexcept {
     if (active_) {
       // Cancel a partially written SIXEL sequence before leaving the screen.
-      constexpr std::string_view cancel_picture = "\030\033\\";
       (void)write(fd_, cancel_picture.data(), cancel_picture.size());
       tb_shutdown();
     }
@@ -149,7 +181,7 @@ private:
       const auto sent = write(fd_, bytes.data(), std::min<std::size_t>(bytes.size(), 4096));
       if (sent < 0 && errno == EINTR) continue;
       if (sent <= 0) {
-        throw std::system_error(sent < 0 ? errno : EIO, std::generic_category(), "draw gallery thumbnail");
+        throw std::system_error(sent < 0 ? errno : EIO, std::generic_category(), "write gallery output");
       }
       bytes.remove_prefix(sent);
     }
@@ -277,6 +309,90 @@ void draw_label(Rect box, std::string_view text, uintattr_t style) {
   }
 }
 
+class MediaPreview {
+public:
+  MediaPreview(const GalleryTerminal& terminal, Dimensions cell_size)
+      : terminal_(terminal), cell_size_(cell_size), view_(terminal.viewport(cell_size)) {}
+
+  void show(const fs::path& path) {
+    try {
+      play(path);
+    } catch (const PlaybackQuit&) {
+      // The gallery still owns the terminal and its selection.
+    } catch (const std::runtime_error& error) {
+      terminal_.cancel_frame();
+      clear(error.what());
+      wait(TimePoint::max(), nullptr, error.what());
+    }
+  }
+
+private:
+  void play(const fs::path& path) {
+    MediaDecoder decoder(path);
+    auto first = decoder.next_frame();
+    if (!first) throw std::runtime_error("Media has no displayable frame");
+    if (auto second = decoder.next_frame()) {
+      const PlaybackClock clock{Clock::now,
+          [&](TimePoint deadline, const DisplayFrame& frame) {
+            if (!wait(deadline, &frame)) throw PlaybackQuit{};
+          }};
+      play_once(std::move(*first), std::move(*second), decoder.frame_rate(),
+          [&] { check_interrupt(); return decoder.next_frame(); },
+          [&](const DisplayFrame& frame) { draw(frame); }, &clock);
+      return;
+    }
+    draw(*first);
+    wait(TimePoint::max(), &*first);
+  }
+
+  bool wait(TimePoint deadline, const DisplayFrame* frame, std::string_view error = {}) {
+    while (const auto event = terminal_.event_until(deadline)) {
+      if (event->type == TB_EVENT_KEY) {
+        if (event->key == TB_KEY_CTRL_C) throw PlaybackInterrupted{};
+        if (exit_key(*event)) return false;
+      }
+      if (event->type == TB_EVENT_RESIZE) {
+        view_ = terminal_.viewport(cell_size_);
+        raster_size_.reset();
+        if (frame) draw(*frame);
+        else clear(error);
+      }
+    }
+    return true;
+  }
+
+  void clear(std::string_view error = {}) {
+    check_termbox(tb_invalidate(), "clear media preview");
+    check_termbox(tb_clear(), "clear preview text");
+    if (!error.empty()) draw_label({0, 0, view_.cells.width, 1}, error, TB_BOLD);
+    if (view_.cells.height > 1) {
+      draw_label({0, view_.cells.height - 1, view_.cells.width, 1}, "Esc/q Back", TB_DEFAULT);
+    }
+    check_termbox(tb_present(), "show media preview controls");
+  }
+
+  void draw(const DisplayFrame& frame) {
+    const auto raster = fit_frame(frame, view_.usable_pixels, scaled_, FitMode::contain);
+    const Dimensions size{static_cast<int>(raster.width), static_cast<int>(raster.height)};
+    if (!raster_size_ || raster_size_->width != size.width || raster_size_->height != size.height) {
+      clear();
+      raster_size_ = size;
+    }
+    const auto center = [](int spare_pixels, int cells, int pixels) {
+      return static_cast<int>(static_cast<std::int64_t>(spare_pixels) * cells / (2LL * pixels));
+    };
+    const int x = center(view_.usable_pixels.width - size.width, view_.cells.width, view_.pixels.width);
+    const int y = center(view_.usable_pixels.height - size.height, view_.cells.height, view_.pixels.height);
+    terminal_.draw_frame(x, y, raster);
+  }
+
+  const GalleryTerminal& terminal_;
+  Dimensions cell_size_;
+  Viewport view_;
+  std::optional<Dimensions> raster_size_;
+  std::vector<std::uint8_t> scaled_;
+};
+
 Dimensions thumbnail_bounds(const Viewport& view, Rect tile) {
   constexpr int max_thumbnail = 384;
   const int width = std::max(1, tile.width - (view.approximate && tile.width > 1 ? 1 : 0));
@@ -294,11 +410,14 @@ struct Preview {
   std::string raster;
 };
 
+enum class BrowserAction { browse, preview, exit };
+
 class Browser {
 public:
   explicit Browser(std::span<const fs::path> paths) : paths_(paths), marked_(paths.size()) {}
 
   const std::vector<bool>& marked() const { return marked_; }
+  const fs::path& focused_path() const { return paths_[focus_]; }
 
   void resize(Grid grid) {
     const auto first = first_index();
@@ -322,9 +441,9 @@ public:
       const auto status = std::to_string(mark_count_) + " selected  " + std::to_string(first + 1) +
           "-" + std::to_string(end) + " of " + std::to_string(paths_.size());
       draw_label(grid_.header, status, TB_BOLD);
-      constexpr std::string_view help = "Arrows/hjkl Move  Space/Click Select  Enter/Esc/q Done";
+      constexpr std::string_view help = "Arrows/hjkl Move  Enter/Space/Click Select  p/s Preview  Esc/q Done";
       draw_label(grid_.footer, grid_.footer.width >= static_cast<int>(help.size()) ? help :
-          grid_.footer.width >= 26 ? "Arrows  Space  Enter/Esc/q" : "q Done", TB_DEFAULT);
+          grid_.footer.width >= 36 ? "Enter Select  p/s Preview  Esc/q Done" : "Enter  p/s  q", TB_DEFAULT);
     }
     for (std::size_t index = first; index < end; ++index) {
       const auto tile = grid_.tiles[index - first];
@@ -352,12 +471,16 @@ public:
     }
   }
 
-  bool handle_key(const tb_event& event) {
+  BrowserAction handle_key(const tb_event& event) {
     if (event.key == TB_KEY_CTRL_C) throw PlaybackInterrupted{};
-    if (event.key == TB_KEY_ENTER || event.key == TB_KEY_ESC || event.ch == 'q') return false;
-    if (event.key == TB_KEY_SPACE || event.ch == ' ') {
+    if (exit_key(event)) return BrowserAction::exit;
+    if (event.ch == 'p' || event.ch == 's') {
+      press_.reset();
+      return BrowserAction::preview;
+    }
+    if (event.key == TB_KEY_ENTER || event.key == TB_KEY_SPACE || event.ch == ' ') {
       toggle(focus_);
-      return true;
+      return BrowserAction::browse;
     }
     if ((event.key == TB_KEY_ARROW_LEFT || event.ch == 'h') && focus_ % grid_.columns > 0) --focus_;
     if ((event.key == TB_KEY_ARROW_RIGHT || event.ch == 'l') &&
@@ -366,7 +489,7 @@ public:
     if (event.key == TB_KEY_ARROW_DOWN || event.ch == 'j') move_rows(1);
     if (event.key == TB_KEY_PGUP) move_rows(-static_cast<int>(grid_.rows));
     if (event.key == TB_KEY_PGDN) move_rows(static_cast<int>(grid_.rows));
-    return true;
+    return BrowserAction::browse;
   }
 
   void handle_mouse(const tb_event& event) {
@@ -518,18 +641,28 @@ void browse_gallery(std::span<const fs::path> paths, Dimensions cell_size,
     GalleryLayout layout(view.cells);
     browser.resize(layout.arrange(view.cells, paths.size()));
     browser.draw(terminal, view, true, render);
-    for (;;) {
-      const auto event = terminal.next_event();
+    while (const auto event = terminal.event_until(TimePoint::max())) {
       const auto previous = browser.first_index();
-      if (event.type == TB_EVENT_RESIZE) {
+      bool redraw = event->type == TB_EVENT_RESIZE;
+      if (redraw) {
         view = terminal.viewport(cell_size);
         browser.resize(layout.arrange(view.cells, paths.size()));
-      } else if (event.type == TB_EVENT_KEY) {
-        if (!browser.handle_key(event)) break;
-      } else if (event.type == TB_EVENT_MOUSE) {
-        browser.handle_mouse(event);
+      } else if (event->type == TB_EVENT_KEY) {
+        const auto action = browser.handle_key(*event);
+        if (action == BrowserAction::exit) break;
+        if (action == BrowserAction::preview) {
+          MediaPreview(terminal, cell_size).show(browser.focused_path());
+          const auto resized = terminal.viewport(cell_size);
+          if (resized.cells.width != view.cells.width || resized.cells.height != view.cells.height) {
+            browser.resize(layout.arrange(resized.cells, paths.size()));
+          }
+          view = resized;
+          redraw = true;
+        }
+      } else if (event->type == TB_EVENT_MOUSE) {
+        browser.handle_mouse(*event);
       }
-      browser.draw(terminal, view, event.type == TB_EVENT_RESIZE || browser.first_index() != previous, render);
+      browser.draw(terminal, view, redraw || browser.first_index() != previous, render);
     }
   }
   print_selection(paths, browser.marked(), cwd);
