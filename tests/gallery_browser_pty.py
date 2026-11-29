@@ -335,6 +335,22 @@ def gallery_seek(program, work, fixture):
         assert terminal.finish() == b"'photos/seek.mkv'\n"
 
 
+def gallery_seek_under_load(program, work, fixture):
+    make_catalog(work, Path(fixture).with_name("seek-overload.mp4"), [b"burst.mp4"])
+    with Terminal(program, work, ["-i", "--force-sixel", "photos"]) as terminal:
+        thumbnail = terminal.pictures(1)
+        terminal.send(b"\rp\x1b[C")
+        first = terminal.pictures(1, thumbnail)
+        assert terminal.picture_has_color(first, (255, 0, 0))
+        landed = terminal.pictures(1, first)
+        assert terminal.picture_has_color(landed, (0, 255, 0)), "showed another pre-seek frame"
+        terminal.send(b"q")
+        gallery = terminal.through(b">[x] burst.mp4", landed)
+        terminal.pictures(1, gallery)
+        terminal.send(b"q")
+        assert terminal.finish() == b"'photos/burst.mp4'\n"
+
+
 def shell_round_trip(program, work, fixture):
     cwd = work / "cwd"
     cwd.mkdir()
@@ -395,6 +411,8 @@ if __name__ == "__main__":
             video_preview(program, work, fixture)
         elif case == "video_seek":
             gallery_seek(program, work, fixture)
+        elif case == "video_seek_under_load":
+            gallery_seek_under_load(program, work, fixture)
         elif case == "standalone_seek":
             standalone_seek(program, work, fixture)
         elif case == "escape":

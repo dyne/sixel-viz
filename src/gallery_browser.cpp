@@ -349,7 +349,7 @@ private:
       };
       if (video) {
         play_video(decoder, std::move(*first), std::move(second), {
-          check_interrupt,
+          [&] { poll_video_input(); },
           [&] { return seek_keys_.take(); },
           [&](const DisplayFrame& frame, PlaybackProgress progress) {
             progress_ = progress;
@@ -373,19 +373,33 @@ private:
     wait(TimePoint::max(), &*first);
   }
 
-  bool wait(TimePoint deadline, const DisplayFrame* frame, std::string_view error = {}) {
-    const auto handle = [&](const tb_event& event) {
-      if (event.type == TB_EVENT_KEY) {
-        if (event.key == TB_KEY_CTRL_C) throw PlaybackInterrupted{};
-        if (exit_key(event)) return false;
-        if (frame && progress_ && (event.key == TB_KEY_ARROW_LEFT || event.key == TB_KEY_ARROW_RIGHT)) {
-          seek_keys_.press(event.key == TB_KEY_ARROW_LEFT ? SeekDirection::backward :
-              SeekDirection::forward, Clock::now());
-        }
+  bool handle_input(const tb_event& event, bool seek_enabled) {
+    if (event.type == TB_EVENT_KEY) {
+      if (event.key == TB_KEY_CTRL_C) throw PlaybackInterrupted{};
+      if (exit_key(event)) return false;
+      if (seek_enabled && (event.key == TB_KEY_ARROW_LEFT || event.key == TB_KEY_ARROW_RIGHT)) {
+        seek_keys_.press(event.key == TB_KEY_ARROW_LEFT ? SeekDirection::backward :
+            SeekDirection::forward, Clock::now());
       }
+    } else if (event.type == TB_EVENT_RESIZE) {
+      view_ = terminal_.viewport(cell_size_);
+      raster_size_.reset();
+    }
+    return true;
+  }
+
+  void poll_video_input() {
+    // Overdue frames skip the timed wait. Read keys between decodes as well.
+    while (const auto event = terminal_.poll_event(0)) {
+      if (!handle_input(*event, true)) throw PlaybackQuit{};
+    }
+  }
+
+  bool wait(TimePoint deadline, const DisplayFrame* frame, std::string_view error = {}) {
+    if (frame && !raster_size_) draw(*frame);
+    const auto handle = [&](const tb_event& event) {
+      if (!handle_input(event, frame && progress_)) return false;
       if (event.type == TB_EVENT_RESIZE) {
-        view_ = terminal_.viewport(cell_size_);
-        raster_size_.reset();
         if (frame) draw(*frame);
         else clear(error);
       }
@@ -432,7 +446,7 @@ private:
   }
 
   void draw_progress() {
-    if (!progress_ || view_.cells.height < 2) return;
+    if (!progress_ || !raster_size_ || view_.cells.height < 2) return;
     auto text = playback_status(*progress_, view_.cells.width - 1);
     if (text == progress_text_) return;
     const auto old_width = progress_text_.size();

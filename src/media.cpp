@@ -528,8 +528,10 @@ DisplayFrame MediaDecoder::video_preview(DisplayFrame first) {
   }
   avcodec_flush_buffers(state.codec.get());
   state.draining = false;
-  while (auto frame = next_frame()) {
-    if (frame->pts && *frame->pts >= target) return std::move(*frame);
+  // Convert only the picture used for the thumbnail.
+  while (state.receive_frame()) {
+    const auto pts = state.frame->best_effort_timestamp;
+    if (pts != AV_NOPTS_VALUE && pts >= target) return state.convert();
   }
   return first;
 }
