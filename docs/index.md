@@ -1,7 +1,7 @@
 ---
 layout: page
 title: Photos and video in your terminal
-description: See a folder of photos and video previews rendered by si, then install sixel-viz and try it on your own files.
+description: View photos and video locally or over SSH. Run si on the remote machine and see its files in your local SIXEL-capable terminal.
 ---
 
 <script setup>

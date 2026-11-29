@@ -1,5 +1,21 @@
 # Terminal and output
 
+## View files over SSH
+
+Open a SIXEL-capable terminal on your computer and log in to the remote machine as usual:
+
+```sh
+ssh user@server
+```
+
+At the remote shell prompt, give `si` a file or folder on that machine:
+
+```sh
+si photos/
+```
+
+The remote machine reads the files and sends SIXEL graphics back through the SSH session. Your local terminal draws them. This works on a headless server with an ordinary SSH login. To run it directly from your local shell, use `ssh -t user@server 'si photos/'` so `si` gets a terminal and can fit the previews to its width.
+
 ## If the image doesn't appear
 
 Try a single local image in a SIXEL-capable terminal. If the terminal displays escape characters or leaves the picture blank, check whether your emulator supports SIXEL and whether graphics are enabled. `si --help` can confirm that the executable runs, even in a text-only terminal.

@@ -1,6 +1,6 @@
 # Install and get started
 
-The sixel-viz command is called `si`. You need a terminal emulator that can display SIXEL graphics. If you use xterm, choose a build with SIXEL support. Your choice of shell (such as Bash or PowerShell) is independent of the terminal's graphics support.
+Install `si` on the machine that holds your photos and videos. If you connect over SSH, log in first and use the installation instructions for the **remote machine's operating system**. On your own computer, the only display requirement is a terminal with SIXEL support. [View files over SSH](./terminal#view-files-over-ssh)
 
 ## Apple silicon macOS
 
