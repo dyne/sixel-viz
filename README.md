@@ -69,6 +69,7 @@ and run `.\si.exe photo.jpg` in PowerShell.
 si photo.jpg
 si clip.mp4
 si photos/
+si -i photos/
 si 'photos/*.jpg'
 si 'first photo.jpg' 'second photo.jpg'
 ```
@@ -79,6 +80,21 @@ one level deep. Folders, wildcard matches, and lists of files show the oldest fi
 The gallery fits one preview column per 40 terminal cells, with at least one
 column. An 80-cell window fits two columns and a 120-cell window fits three.
 Batch videos show a frame at about 10% of the clip with a play symbol. When the timing or seek is unavailable, `si` uses the first frame.
+
+### Interactive gallery
+
+Run `si -i photos/` on Linux or macOS to keep a thumbnail grid open while you
+browse. Click a thumbnail or press Space to toggle its selection. Move with
+the arrows or `h`/`j`/`k`/`l`, and scroll with the mouse wheel, drag, or Page
+Up/Down. Tap and swipe work in terminals that forward touch as mouse events.
+
+Enter, Esc, and `q` all close the gallery and print one line of selected paths
+in gallery order, relative to your working directory. Paste the line after a
+command in Bash or Zsh. It uses single quotes and escapes unusual bytes so
+spaces, apostrophes, and even newlines survive. Redirect stdout with
+`si -i photos/ > selection.txt` to save the line while browsing in the terminal.
+
+### Static gallery captions
 
 A caption shows the capture date, or the file's modification date, followed
 by its size and a path relative to the current directory. Sizes use B, K, M,
@@ -98,7 +114,7 @@ Patterns support `*`, `?`, and bracket sets or ranges. Use `--` before a
 filename that starts with a hyphen. Run `si --help` for options and examples.
 `si --version` shows the build version and the versions of FFmpeg, libsixel
 and the Dyne musl SDK. The startup banner goes to stderr during media runs,
-so redirected stdout carries the SIXEL output.
+so redirected stdout carries the SIXEL output in the static gallery and playback modes.
 
 ### Terminal size and redirected output
 
@@ -106,7 +122,7 @@ Before drawing, `si` asks the terminal whether it supports SIXEL. This also
 works over SSH. If the terminal omits SIXEL from its reply or doesn't answer,
 `si` exits with status 1 before sending the image. If you know your terminal
 can display SIXEL, use `si --force-sixel photo.jpg` to skip the check.
-Writing to a file or pipe skips it automatically.
+The static gallery and playback modes skip the check when writing SIXEL to a file or pipe.
 
 `si` fits images to the terminal and leaves room for the shell prompt. When
 the terminal reports only rows and columns, `si` estimates each cell at

@@ -30,6 +30,10 @@ Viewport resolve_viewport(const TerminalMetrics& metrics,
     Dimensions fallback_cell_size = default_cell_size);
 // Throws before rendering if the terminal cannot confirm SIXEL. Redirected output passes through.
 void check_sixel_output();
+#ifndef _WIN32
+// The gallery uses its controlling terminal so stdout can carry the selection.
+void check_sixel_terminal(int tty);
+#endif
 
 // Read the current terminal size attached to stdout. A redirected stream has no viewport.
 std::optional<Viewport> measure_stdout(Dimensions fallback_cell_size = default_cell_size);

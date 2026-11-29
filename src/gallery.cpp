@@ -6,6 +6,10 @@
 #include "playback.hpp"
 #include "terminal_playback.hpp"
 
+#ifndef _WIN32
+#include "gallery_browser.hpp"
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <clocale>
@@ -499,6 +503,28 @@ void display_single(const fs::path& path, const fs::path& cwd, Dimensions cell_s
   present(sink, layout, {thumbnail(std::move(first), layout.bounds(0), false), entry});
 }
 
+std::vector<Entry> collect_entries(const GalleryInputs& inputs, const fs::path& cwd, bool& failed) {
+  std::vector<Entry> entries;
+  for (const auto& file : inputs.files) {
+    try {
+      MediaDecoder decoder(file.path);
+      first_frame(decoder);
+      entries.push_back(describe(file.path, cwd, decoder));
+    } catch (const std::exception& error) {
+      if (file.explicit_file) {
+        report_error(file.path, error.what());
+        failed = true;
+      }
+    }
+  }
+  if (entries.empty() && !failed) std::cerr << "si: no displayable media found\n";
+  std::ranges::sort(entries, [](const Entry& left, const Entry& right) {
+    if (left.time != right.time) return left.time < right.time;
+    return left.path < right.path;
+  });
+  return entries;
+}
+
 }
 
 void report_diagnostic(std::string_view message) {
@@ -524,27 +550,8 @@ int display_gallery(std::span<const fs::path> paths, Dimensions cell_size, const
   }
 
   bool failed = !inputs.errors.empty();
-  std::vector<Entry> entries;
-  for (const auto& file : inputs.files) {
-    try {
-      MediaDecoder decoder(file.path);
-      first_frame(decoder);
-      entries.push_back(describe(file.path, cwd, decoder));
-    } catch (const std::exception& error) {
-      if (file.explicit_file) {
-        report_error(file.path, error.what());
-        failed = true;
-      }
-    }
-  }
-  if (entries.empty()) {
-    if (!failed) std::cerr << "si: no displayable media found\n";
-    return 1;
-  }
-  std::ranges::sort(entries, [](const Entry& left, const Entry& right) {
-    if (left.time != right.time) return left.time < right.time;
-    return left.path < right.path;
-  });
+  const auto entries = collect_entries(inputs, cwd, failed);
+  if (entries.empty()) return 1;
 
   GalleryColumns columns;
   for (std::size_t index = 0; index < entries.size();) {
@@ -579,6 +586,33 @@ int display_gallery(std::span<const fs::path> paths, Dimensions cell_size, const
     present(sink, layout, {*left, left_entry});
   }
   return failed ? 1 : 0;
+}
+
+int display_interactive_gallery(std::span<const fs::path> paths, Dimensions cell_size,
+                                bool force_sixel) {
+#ifdef _WIN32
+  (void)paths;
+  (void)cell_size;
+  (void)force_sixel;
+  throw std::runtime_error("the interactive gallery requires a POSIX terminal");
+#else
+  std::setlocale(LC_CTYPE, "");
+  const auto inputs = collect_gallery_inputs(paths);
+  for (const auto& error : inputs.errors) report_error(error.path, error.message);
+  bool failed = !inputs.errors.empty();
+  auto entries = collect_entries(inputs, fs::current_path(), failed);
+  if (entries.empty()) return 1;
+
+  std::vector<fs::path> files;
+  files.reserve(entries.size());
+  for (auto& entry : entries) files.push_back(std::move(entry.path));
+  browse_gallery(files, cell_size, force_sixel,
+      [](const fs::path& path, Dimensions bounds, const SixelSink& sink) {
+        const auto preview = load_thumbnail(path, bounds);
+        encode_sixel(preview.image(), sink);
+      });
+  return failed ? 1 : 0;
+#endif
 }
 
 }

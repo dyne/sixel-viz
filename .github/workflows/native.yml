@@ -23,8 +23,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Test instrumented C++ and the installed CLI
+      - name: Test instrumented builds and the installed CLI
         env:
+          CFLAGS: -g1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
           CXXFLAGS: -g1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
         run: bash ci/native-check.sh linux "$RUNNER_TEMP"
 
