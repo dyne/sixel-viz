@@ -73,8 +73,8 @@ si 'photos/*.jpg'
 si 'first photo.jpg' 'second photo.jpg'
 ```
 
-A single video or animated GIF plays silently once. Press Ctrl+C to stop
-playback and return to the shell. For a folder, `si` shows the media files
+A single video or animated GIF plays silently once. Press `q` or `Esc` to stop
+playback and return to the shell immediately. Ctrl+C also interrupts playback. For a folder, `si` shows the media files
 one level deep. Folders, wildcard matches, and lists of files show the oldest files first.
 The gallery fits one preview column per 40 terminal cells, with at least one
 column. An 80-cell window fits two columns and a 120-cell window fits three.
@@ -115,7 +115,7 @@ shows just the filename if the full caption would overflow. Redirected captions
 include the full paths.
 
 Usage errors exit with status 2. Media or output errors exit with status 1 and
-write a message to stderr. Interrupted playback exits with status 130.
+write a message to stderr. Quitting with `q` or `Esc` exits with status 0. Ctrl+C exits with status 130.
 
 ## Build the static Linux release
 

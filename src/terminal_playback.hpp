@@ -11,6 +11,7 @@ namespace si {
 struct DisplayFrame;
 
 struct PlaybackInterrupted {};
+struct PlaybackQuit {};
 
 namespace detail {
 

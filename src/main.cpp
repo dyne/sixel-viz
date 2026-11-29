@@ -43,7 +43,7 @@ Options:
   --version    Show the build and component versions.
   --           Treat the following arguments as paths, even if they start with '-'.
 
-A single video or animated GIF plays silently once. Press Ctrl+C to stop it.
+A single video or animated GIF plays silently once. Press q or Esc to quit, or Ctrl+C to interrupt.
 Folders are scanned one level deep. Gallery columns fit the terminal width.
 Quote patterns you want si to expand. Patterns support *, ?, and bracket sets.
 Set SI_CELL_SIZE=WIDTHxHEIGHT to override the estimated terminal cell size.
@@ -137,6 +137,8 @@ int run(int argc, const Argument::value_type* const* argv) {
     prepare_stdout();
     const si::SixelSink sink{write_stdout, [] { return std::fflush(stdout) == 0; }};
     return si::display_gallery(paths, *cell_size, sink);
+  } catch (const si::PlaybackQuit&) {
+    return 0;
   } catch (const si::PlaybackInterrupted&) {
     return interrupted_error;
   } catch (const std::exception& error) {

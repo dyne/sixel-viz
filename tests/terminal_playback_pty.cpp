@@ -50,8 +50,8 @@ public:
       settings.c_cc[VINTR] = 3;
       if (tcsetattr(STDIN_FILENO, TCSANOW, &settings) < 0) _exit(91);
       execl("/bin/sh", "sh", "-c",
-            "trap ':' INT; printf 'SHELL-BEFORE\\n'; \"$1\" \"$2\"; "
-            "status=$?; printf 'SHELL-AFTER=%s\\n' \"$status\"; exit \"$status\"",
+            "saved=$(stty -g) || exit 93; trap ':' INT; printf 'SHELL-BEFORE\\n'; \"$1\" \"$2\"; "
+            "status=$?; test \"$saved\" = \"$(stty -g)\" || status=94; printf 'SHELL-AFTER=%s\\n' \"$status\"; exit \"$status\"",
             "sh", program, input, static_cast<char*>(nullptr));
       _exit(92);
     }
@@ -89,8 +89,9 @@ public:
     require(ioctl(master_, TIOCSWINSZ, &size) == 0, "could not resize pseudoterminal");
   }
 
-  void interrupt() {
-    require(write(master_, "\003", 1) == 1, "could not type Ctrl+C");
+  void type(std::string_view keys) {
+    require(write(master_, keys.data(), keys.size()) == static_cast<ssize_t>(keys.size()),
+            "could not send playback keys");
   }
 
   void expect_return(int code, std::chrono::milliseconds budget, bool playback = true) {
@@ -248,7 +249,7 @@ void check_estimated(PtyProcess& process, bool batch) {
 
 void check_hold_interrupt(PtyProcess& process) {
   const auto first = expect_picture(process, 0, 8, 4, false, 2500ms);
-  process.interrupt();
+  process.type("\003");
   process.expect_return(130, 1000ms);
   require(process.captured.find(dcs, first) == std::string::npos &&
           process.captured.find(cancel, first) == std::string::npos,
@@ -256,13 +257,24 @@ void check_hold_interrupt(PtyProcess& process) {
   std::cout << "Ctrl+C woke a frame hold and restored the shell with status 130\n";
 }
 
-void check_write_interrupt(PtyProcess& process) {
+void check_quit_key(PtyProcess& process, std::string_view key) {
+  auto next = expect_picture(process, 0, 8, 4, false, 2500ms);
+  // An arrow's Esc prefix must leave playback running.
+  process.type("\033[A");
+  next = expect_picture(process, next, 8, 4, false, 1000ms);
+  process.type(key);
+  process.expect_return(0, 1000ms);
+  require(process.captured.find(dcs, next) == std::string::npos,
+          "playback emitted another frame after quit");
+}
+
+void check_write_interrupt(PtyProcess& process, bool quit) {
   const auto first = process.read_through(dcs, 0, 2500ms);
   process.read_through("\"", first + 2, 400ms);
   // Leave the master unread so this striped raster fills the PTY queue.
   std::this_thread::sleep_for(120ms);
-  process.interrupt();
-  process.expect_return(130, 1500ms);
+  process.type(quit ? "q" : "\003");
+  process.expect_return(quit ? 0 : 130, 1500ms);
   const auto cancelled = process.captured.find(cancel, first);
   require(cancelled != std::string::npos && cancelled < process.captured.find(end_screen),
           "interruption did not close the in-progress SIXEL before restoring the terminal");
@@ -270,7 +282,7 @@ void check_write_interrupt(PtyProcess& process) {
           "the SIXEL picture completed before interrupt was sent");
   require(process.captured.find(dcs, first + 2) == std::string::npos,
           "output continued with another picture after interrupt");
-  std::cout << "Ctrl+C cancelled a partial SIXEL after " << cancelled - first
+  std::cout << "Cancelled a partial SIXEL after " << cancelled - first
             << " bytes and restored the shell with status 130\n";
 }
 
@@ -297,7 +309,10 @@ int main(int argc, char** argv) {
     else if (test == "gallery_estimated" || test == "single_estimated")
       check_estimated(process, test == "gallery_estimated");
     else if (test == "interrupt_hold") check_hold_interrupt(process);
-    else if (test == "interrupt_write") check_write_interrupt(process);
+    else if (test == "quit_q" || test == "quit_escape")
+      check_quit_key(process, test == "quit_q" ? "q" : "\033");
+    else if (test == "interrupt_write" || test == "quit_write")
+      check_write_interrupt(process, test == "quit_write");
     else return 2;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

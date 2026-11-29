@@ -49,7 +49,7 @@ A redirected still keeps its native display size. For video, `si` writes every f
 
 | Status | Meaning |
 | --- | --- |
-| 0 | The command completed. |
+| 0 | The command completed, or you quit playback with `q` or `Esc`. |
 | 1 | A media or output error occurred. Read the message on standard error. |
 | 2 | The command line was invalid. Run `si --help` to check the syntax. |
-| 130 | Playback was interrupted. |
+| 130 | Ctrl+C interrupted playback. |
