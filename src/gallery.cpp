@@ -138,26 +138,33 @@ year_month_day local_date(sys_time<microseconds> time) {
           day{static_cast<unsigned>(local.tm_mday)}};
 }
 
-Entry describe(const fs::path& path, const fs::path& working_directory,
-               const MediaDecoder& decoder, const DisplayFrame& frame) {
-  const auto capture = decoder.capture_time();
-  const auto time = capture ? sys_time<microseconds>{capture->instant} :
-      floor<microseconds>(file_clock::to_sys(fs::last_write_time(path)));
-  const auto date = capture ? capture->date : local_date(time);
+void set_listing_captions(Entry& entry, const fs::path& directory, year_month_day date,
+                          const MediaDecoder& decoder, const DisplayFrame& frame) {
   const auto two_digits = [](unsigned n) {
     return std::string{static_cast<char>('0' + n / 10), static_cast<char>('0' + n % 10)};
   };
   const auto year = static_cast<unsigned>((int(date.year()) % 100 + 100) % 100);
   const auto formatted = two_digits(unsigned(date.day())) + '/' +
       two_digits(unsigned(date.month())) + '/' + two_digits(year);
-  std::string details;
+  entry.label = formatted + ' ' + human_size(fs::file_size(entry.path)) + ' ' +
+      relative_name(entry.path, directory);
   if (decoder.is_video()) {
-    details = "size " + std::to_string(frame.source_size.width) + " x " +
+    entry.video_details = "size " + std::to_string(frame.source_size.width) + " x " +
         std::to_string(frame.source_size.height) +
         " - length " + format_playback_time(decoder.duration());
   }
-  return {path, time, formatted + ' ' + human_size(fs::file_size(path)) + ' ' +
-          relative_name(path, working_directory), std::move(details)};
+}
+
+Entry read_entry(const fs::path& path, const MediaDecoder& decoder, const DisplayFrame& frame,
+                 const fs::path* listing_directory) {
+  const auto capture = decoder.capture_time();
+  const auto time = capture ? sys_time<microseconds>{capture->instant} :
+      floor<microseconds>(file_clock::to_sys(fs::last_write_time(path)));
+  Entry entry{path, time, {}, {}};
+  if (listing_directory) {
+    set_listing_captions(entry, *listing_directory, capture ? capture->date : local_date(time), decoder, frame);
+  }
+  return entry;
 }
 
 void report_error(const fs::path& path, std::string_view error) {
@@ -387,15 +394,12 @@ struct Tile {
 class GalleryColumns {
 public:
   int next(const Layout& layout) {
-    const auto [width, height] = layout.geometry.cells;
-    const auto [pixel_width, pixel_height] = layout.geometry.pixels;
-    if (width != cells_.width || height != cells_.height ||
-        pixel_width != pixels_.width || pixel_height != pixels_.height ||
+    if (layout.geometry.cells != cells_ || layout.geometry.pixels != pixels_ ||
         space_.size() != static_cast<std::size_t>(layout.columns)) {
       // A resize starts a fresh group below the last tile.
       space_.assign(layout.columns, 0);
-      cells_ = {width, height};
-      pixels_ = {pixel_width, pixel_height};
+      cells_ = layout.geometry.cells;
+      pixels_ = layout.geometry.pixels;
     }
     return static_cast<int>(std::max_element(space_.begin(), space_.end()) - space_.begin());
   }
@@ -521,7 +525,7 @@ void display_single(const fs::path& path, const fs::path& cwd, Dimensions cell_s
     }
   }
 
-  const auto entry = describe(path, cwd, decoder, first);
+  const auto entry = read_entry(path, decoder, first, &cwd);
   if (!video) {
     if (auto second = decoder.next_frame()) {
       // Keep a still on the primary screen when an animated image leaves
@@ -544,13 +548,14 @@ void display_single(const fs::path& path, const fs::path& cwd, Dimensions cell_s
   present(sink, layout, {thumbnail(std::move(first), layout.bounds(0, video), false), entry});
 }
 
-std::vector<Entry> collect_entries(const GalleryInputs& inputs, const fs::path& cwd, bool& failed) {
+std::vector<Entry> collect_entries(const GalleryInputs& inputs, bool& failed,
+                                   const fs::path* listing_directory = nullptr) {
   std::vector<Entry> entries;
   for (const auto& file : inputs.files) {
     try {
       MediaDecoder decoder(file.path);
       const auto frame = first_frame(decoder);
-      entries.push_back(describe(file.path, cwd, decoder, frame));
+      entries.push_back(read_entry(file.path, decoder, frame, listing_directory));
     } catch (const std::exception& error) {
       if (file.explicit_file) {
         report_error(file.path, error.what());
@@ -582,8 +587,6 @@ int display_gallery(std::span<const fs::path> paths, Dimensions cell_size, const
     try {
       display_single(path, cwd, cell_size, sink);
       return 0;
-    } catch (const PlaybackInterrupted&) {
-      throw;
     } catch (const std::exception& error) {
       report_error(path, error.what());
       return 1;
@@ -591,7 +594,7 @@ int display_gallery(std::span<const fs::path> paths, Dimensions cell_size, const
   }
 
   bool failed = !inputs.errors.empty();
-  const auto entries = collect_entries(inputs, cwd, failed);
+  const auto entries = collect_entries(inputs, failed, &cwd);
   if (entries.empty()) return 1;
 
   const bool video_details = std::ranges::any_of(entries, [](const Entry& entry) {
@@ -645,7 +648,7 @@ int display_interactive_gallery(std::span<const fs::path> paths, Dimensions cell
   const auto inputs = collect_gallery_inputs(paths);
   for (const auto& error : inputs.errors) report_error(error.path, error.message);
   bool failed = !inputs.errors.empty();
-  auto entries = collect_entries(inputs, fs::current_path(), failed);
+  auto entries = collect_entries(inputs, failed);
   if (entries.empty()) return 1;
 
   std::vector<fs::path> files;

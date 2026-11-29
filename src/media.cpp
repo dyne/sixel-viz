@@ -387,14 +387,17 @@ struct MediaDecoder::State {
     return convert();
   }
 
+  bool seek_to_keyframe(std::int64_t target) {
+    if (av_seek_frame(input.get(), stream_index, target, AVSEEK_FLAG_BACKWARD) < 0) return false;
+    avcodec_flush_buffers(codec.get());
+    draining = false;
+    return true;
+  }
+
   std::optional<DisplayFrame> seek_frame(std::int64_t target,
                                          const std::function<void()>& check_interrupt) {
     check_interrupt();
-    if (av_seek_frame(input.get(), stream_index, target, AVSEEK_FLAG_BACKWARD) < 0) {
-      return std::nullopt;
-    }
-    avcodec_flush_buffers(codec.get());
-    draining = false;
+    if (!seek_to_keyframe(target)) return std::nullopt;
 
     // Decode from the preceding keyframe without converting skipped pictures
     // to RGB. Retain the last picture in case the target is near the end.
@@ -523,11 +526,7 @@ DisplayFrame MediaDecoder::video_preview(DisplayFrame first) {
           AV_TIME_BASE_Q, stream->time_base) : 0;
   if (offset <= 0 || *first.pts > std::numeric_limits<std::int64_t>::max() - offset) return first;
   const auto target = *first.pts + offset;
-  if (av_seek_frame(state.input.get(), state.stream_index, target, AVSEEK_FLAG_BACKWARD) < 0) {
-    return first;
-  }
-  avcodec_flush_buffers(state.codec.get());
-  state.draining = false;
+  if (!state.seek_to_keyframe(target)) return first;
   // Convert only the picture used for the thumbnail.
   while (state.receive_frame()) {
     const auto pts = state.frame->best_effort_timestamp;

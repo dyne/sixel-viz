@@ -431,7 +431,7 @@ private:
   void draw(const DisplayFrame& frame) {
     const auto raster = fit_frame(frame, view_.usable_pixels, scaled_, FitMode::contain);
     const Dimensions size{static_cast<int>(raster.width), static_cast<int>(raster.height)};
-    if (!raster_size_ || raster_size_->width != size.width || raster_size_->height != size.height) {
+    if (raster_size_ != size) {
       clear();
       raster_size_ = size;
     }
@@ -606,7 +606,7 @@ private:
   const Preview& thumbnail(std::size_t index, Dimensions size, ThumbnailRenderer render) {
     auto [entry, fresh] = previews_.try_emplace(index);
     auto& preview = entry->second;
-    if (fresh || preview.size.width != size.width || preview.size.height != size.height) {
+    if (fresh || preview.size != size) {
       preview = {size, {}};
       const SixelSink sink{[&](std::span<const char> bytes) {
         check_interrupt();
@@ -743,7 +743,7 @@ void browse_gallery(std::span<const fs::path> paths, Dimensions cell_size,
         } else if (action == BrowserAction::preview) {
           MediaPreview(terminal, cell_size).show(browser.focused_path());
           const auto resized = terminal.viewport(cell_size);
-          const bool cells_changed = resized.cells.width != view.cells.width || resized.cells.height != view.cells.height;
+          const bool cells_changed = resized.cells != view.cells;
           view = resized;
           if (cells_changed) relayout();
           redraw = true;

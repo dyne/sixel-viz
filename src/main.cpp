@@ -4,6 +4,7 @@
 #include "terminal.hpp"
 #include "terminal_playback.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -64,23 +65,11 @@ Examples:
   si 'photos/*.jpg'
 )";
 
-#ifdef _WIN32
-using Argument = std::wstring_view;
-constexpr Argument help_option = L"--help";
-constexpr Argument version_option = L"--version";
-constexpr Argument force_option = L"--force-sixel";
-constexpr Argument interactive_option = L"--interactive";
-constexpr Argument interactive_short = L"-i";
-constexpr Argument end_options = L"--";
-#else
-using Argument = std::string_view;
-constexpr Argument help_option = "--help";
-constexpr Argument version_option = "--version";
-constexpr Argument force_option = "--force-sixel";
-constexpr Argument interactive_option = "--interactive";
-constexpr Argument interactive_short = "-i";
-constexpr Argument end_options = "--";
-#endif
+using Argument = std::basic_string_view<std::filesystem::path::value_type>;
+
+bool is_option(Argument argument, std::string_view ascii_name) {
+  return std::ranges::equal(argument, ascii_name);
+}
 
 void prepare_stdout() {
 #ifdef _WIN32
@@ -110,11 +99,11 @@ std::size_t write_stdout(std::span<const char> data) {
 }
 
 int run(int argc, const Argument::value_type* const* argv) {
-  if (argc == 2 && Argument{argv[1]} == help_option) {
+  if (argc == 2 && is_option(argv[1], "--help")) {
     std::cout << si::banner << "\n\n" << usage << help;
     return 0;
   }
-  if (argc == 2 && Argument{argv[1]} == version_option) {
+  if (argc == 2 && is_option(argv[1], "--version")) {
     std::cout << si::banner << '\n'
               << "Dyne musl SDK: " << si::musl_sdk_version << '\n'
               << "FFmpeg: " << av_version_info() << '\n'
@@ -128,15 +117,15 @@ int run(int argc, const Argument::value_type* const* argv) {
   bool interactive = false;
   for (; operand_index < argc; ++operand_index) {
     const Argument option{argv[operand_index]};
-    if (!force_sixel && option == force_option) {
+    if (!force_sixel && is_option(option, "--force-sixel")) {
       force_sixel = true;
-    } else if (!interactive && (option == interactive_option || option == interactive_short)) {
+    } else if (!interactive && (is_option(option, "--interactive") || is_option(option, "-i"))) {
       interactive = true;
     } else {
       break;
     }
   }
-  const bool options_ended = operand_index < argc && Argument{argv[operand_index]} == end_options;
+  const bool options_ended = operand_index < argc && is_option(argv[operand_index], "--");
   if (options_ended) ++operand_index;
   if (argc <= operand_index) {
     std::cerr << usage;

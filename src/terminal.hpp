@@ -8,6 +8,8 @@ namespace si {
 struct Dimensions {
   int width = 0;
   int height = 0;
+
+  bool operator==(const Dimensions&) const = default;
 };
 
 struct TerminalMetrics {
