@@ -432,7 +432,8 @@ private:
 
   void move_rows(int rows) {
     const auto next = static_cast<std::int64_t>(focus_ / grid_.columns) + rows;
-    const auto row = std::clamp<std::int64_t>(next, 0, (paths_.size() - 1) / grid_.columns);
+    const auto row = static_cast<std::size_t>(
+        std::clamp<std::int64_t>(next, 0, (paths_.size() - 1) / grid_.columns));
     focus_ = std::min(row * grid_.columns + focus_ % grid_.columns, paths_.size() - 1);
     reveal_focus();
   }
