@@ -1,5 +1,6 @@
 set(FFmpeg_ROOT "" CACHE PATH "FFmpeg development SDK prefix")
 set(LibSixel_ROOT "" CACHE PATH "libsixel development SDK prefix")
+set(LibMagic_ROOT "" CACHE PATH "libmagic development SDK prefix")
 option(SI_USE_GCC_UNWINDER "Use GCC's unwinder for static FFmpeg builds" OFF)
 
 function(import_sdk_library target sdk component header library)
@@ -55,4 +56,23 @@ if(TARGET PkgConfig::LibSixel)
   add_library(LibSixel::LibSixel ALIAS PkgConfig::LibSixel)
 else()
   import_sdk_library(LibSixel::LibSixel LibSixel libsixel sixel.h sixel)
+endif()
+
+if(PkgConfig_FOUND AND NOT LibMagic_ROOT)
+  pkg_check_modules(LibMagic QUIET IMPORTED_TARGET libmagic)
+endif()
+if(TARGET PkgConfig::LibMagic)
+  add_library(LibMagic::LibMagic ALIAS PkgConfig::LibMagic)
+  pkg_get_variable(magic_prefix libmagic prefix)
+  pkg_get_variable(magic_database libmagic magic_database)
+  get_filename_component(magic_database_dir "${magic_database}" DIRECTORY)
+else()
+  import_sdk_library(LibMagic::LibMagic LibMagic magic magic.h magic)
+endif()
+
+find_file(LibMagic_DATABASE NAMES magic.mgc
+  HINTS "${magic_database_dir}" "${LibMagic_ROOT}" "${magic_prefix}"
+  PATH_SUFFIXES share/misc share/file lib/file share)
+if(NOT EXISTS "${LibMagic_DATABASE}")
+  message(FATAL_ERROR "Could not find magic.mgc. Set LibMagic_DATABASE to the database supplied with libmagic.")
 endif()

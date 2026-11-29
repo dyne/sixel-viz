@@ -159,7 +159,7 @@ jobs:
           persist-credentials: false
 
       - name: Install macOS build tools and SVG provider
-        run: brew install ccache jpeg-xl librsvg ninja pkgconf
+        run: brew install ccache jpeg-xl libmagic librsvg ninja pkgconf
 
       - uses: ./.github/actions/ccache
         with:
@@ -198,6 +198,7 @@ jobs:
             mingw-w64-ucrt-x86_64-ccache
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ffmpeg
+            mingw-w64-ucrt-x86_64-file
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-pkgconf

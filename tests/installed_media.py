@@ -184,6 +184,8 @@ def verify_gallery(command, work, fixtures):
     shutil.copyfile(fixtures / "limited-yuv.mkv", clip)
     poster.write_bytes((fixtures / "alpha.png").read_bytes().ljust(1536, b"\0"))
     (folder / "notes.txt").write_text("skip me")
+    (folder / "fake-photo.jpg").write_text("This file contains plain text.")
+    shutil.copyfile(fixtures / "audio-only.wav", folder / "audio-only.wav")
     (folder / "nested").mkdir()
     shutil.copyfile(poster, folder / "nested" / "outside.png")
     set_modified(old, 2030, 4, 5)
@@ -230,6 +232,7 @@ def main():
     parser.add_argument("--emulator", type=Path)
     args = parser.parse_args()
     program = args.program.resolve(strict=True)
+    require(program.with_name("si-magic.mgc").is_file(), "installed libmagic database is missing")
     command = [str(program)]
     if args.emulator:
         command.insert(0, str(args.emulator.resolve(strict=True)))

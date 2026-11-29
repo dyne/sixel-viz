@@ -52,7 +52,7 @@ git -C "$source_dir" rev-parse HEAD
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH LD_LIBRARY_PATH SI_CELL_SIZE
 export PKG_CONFIG_LIBDIR="$target/lib/pkgconfig" PKG_CONFIG_PATH='' PKG_CONFIG_SYSROOT_DIR=''
 ffmpeg_modules=(libavformat libavcodec libavutil libswscale)
-for module in zlib librsvg-2.0 "${ffmpeg_modules[@]}"; do
+for module in zlib librsvg-2.0 libmagic "${ffmpeg_modules[@]}"; do
   version=$(pkg-config --static --print-errors --modversion "$module")
   printf '%s %s\n' "$module" "$version"
 done
@@ -139,5 +139,5 @@ printf 'Static ELF has no interpreter or dynamic library dependencies: %s\n' "$p
 "${runner[@]}" "$program" --help
 python3 "$source_dir/tests/installed_media.py" --program "$program" --work-root "$work" "${media_args[@]}"
 if [[ -n $asset ]]; then
-  tar -C "$work/stage/bin" -czf "$asset" si -C "$work/stage/share" licenses
+  tar -C "$work/stage/bin" -czf "$asset" si si-magic.mgc -C "$work/stage/share" licenses
 fi
