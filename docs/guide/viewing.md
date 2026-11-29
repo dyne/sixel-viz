@@ -12,6 +12,8 @@ When the terminal reports pixel dimensions, the caption sits on the first text r
 
 A play symbol marks videos in the sheet. The preview comes from about a tenth of the way through the clip, or from the first frame if timing or seeking is unavailable.
 
+`si` identifies files by their contents. It skips unsupported files when browsing a folder or expanding a pattern. If you pass an unsupported file directly, `si` reports its detected type.
+
 ## Browse and select interactively
 
 ~~~sh

@@ -1,5 +1,6 @@
 #include "media.hpp"
 #include "exif.hpp"
+#include "media_type.hpp"
 #include "pixel_limit.hpp"
 
 #include <algorithm>
@@ -223,6 +224,7 @@ std::optional<CaptureTime> parse_capture_time(std::string_view value) {
 
 struct MediaDecoder::State {
   explicit State(const std::filesystem::path& source) : path(source), file(source) {
+    check_media_type(file.stream);
     constexpr int buffer_size = 32 * 1024;
     auto* buffer = static_cast<std::uint8_t*>(av_malloc(buffer_size));
     if (!buffer) throw std::bad_alloc{};

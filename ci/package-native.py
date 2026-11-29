@@ -151,10 +151,11 @@ def main():
         work = Path(directory)
         bundle = work / "bundle"
         bundle.mkdir()
+        shutil.copy2(program.parent / "si-magic.mgc", bundle / "si-magic.mgc")
+        notices = Path("licenses") / "sixel-viz"
+        shutil.copytree(program.parent.parent / "share" / notices, bundle / notices)
         if args.platform == "macos":
             bundle_macos(program, bundle, directories)
-            notices = Path("licenses") / "sixel-viz"
-            shutil.copytree(program.parent.parent / "share" / notices, bundle / notices)
             env["PATH"] = "/usr/bin:/bin"
             archive_format = "gztar"
         else:

@@ -81,7 +81,7 @@ git -c safe.directory="$source_dir" -C "$source_dir" rev-parse HEAD
 case "$platform" in
   linux)
     dpkg-query -W cmake g++ librsvg2-2
-    pkg-config --modversion --print-errors libavformat libavcodec libavutil libswscale
+    pkg-config --modversion --print-errors libavformat libavcodec libavutil libswscale libmagic
     ;;
   macos)
     sw_vers
