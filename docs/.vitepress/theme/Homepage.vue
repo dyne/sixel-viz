@@ -7,7 +7,7 @@ import photo from '../../assets/photo.webp'
 const folder = ref(true)
 const guides = [
   { title: 'View photos and video', detail: 'Open a file, play a clip or browse a whole folder.', path: '/guide/viewing.html' },
-  { title: 'Terminal and output', detail: 'Adjust the image size or save the SIXEL stream.', path: '/guide/terminal.html' },
+  { title: 'Terminal and output', detail: 'View files over SSH, adjust the image size or save the SIXEL stream.', path: '/guide/terminal.html' },
   { title: 'How SIXEL works', detail: 'Follow a picture from the file to the terminal.', path: '/guide/sixel.html' }
 ]
 </script>
@@ -17,7 +17,7 @@ const guides = [
     <section class="intro" aria-labelledby="intro-title">
       <div class="pitch">
         <h1 id="intro-title">Photos and video <em>in your terminal.</em></h1>
-        <p>Give <code>si</code> a folder and it draws a contact sheet that fits your terminal. Open a file on its own to see the photo or play the clip.</p>
+        <p>Open a photo, play a clip or browse a folder, locally or over SSH. Run <code>si</code> on the machine where your files live. To see them, your local terminal only needs SIXEL support.</p>
         <a class="dyne-button" :href="withBase('/guide/')">Install si</a>
         <div class="downloads" aria-label="Installer downloads">
           <a :href="withBase('/install.sh')" download>Download Bash installer</a>

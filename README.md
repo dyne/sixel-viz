@@ -3,6 +3,11 @@
 `si` puts photos and video in your terminal using SIXEL. Open a file on its own
 or browse a folder of images and video previews in a grid that fits the terminal.
 
+**It works over SSH.** Install `si` on the remote machine where your files are,
+log in and run `si photos/`. The only display requirement on your computer
+is a terminal with SIXEL support. An ordinary SSH session carries the pictures,
+even when the remote machine has no desktop.
+
 [Project homepage and user guide](https://dyne.org/sixel-viz/)
 
 ## Install si

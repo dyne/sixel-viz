@@ -5,7 +5,7 @@ const source = 'https://github.com/dyne/sixel-viz'
 
 export default defineConfig({
   title: 'sixel-viz',
-  description: 'View photos, play videos and browse a folder of media in a SIXEL-capable terminal.',
+  description: 'View photos and video locally or over SSH. Run si where your files are and display them in a SIXEL-capable terminal.',
   lang: 'en',
   base,
   head: [['link', { rel: 'icon', href: base + 'dyne-mark.svg', type: 'image/svg+xml' }]],
