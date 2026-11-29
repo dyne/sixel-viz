@@ -1,5 +1,6 @@
 #include "media.hpp"
 #include "exif.hpp"
+#include "pixel_limit.hpp"
 
 #include <algorithm>
 #include <array>
@@ -106,6 +107,10 @@ Input open_input(AVIOContext* io) {
   // Demuxers must use the supplied I/O context, including when opening a
   // protocol directly instead of through io_open.
   check(av_opt_set(format, "protocol_whitelist", "", 0), "restrict media input");
+
+  // Stream discovery can otherwise open private decoders, including for streams
+  // discovered mid-probe. Only decode with the pixel-limited context we own.
+  check(av_opt_set(format, "codec_whitelist", "", 0), "restrict stream discovery");
 
   AVDictionary* options = nullptr;
   check(av_dict_set(&options, "ignore_loop", "1", 0), "disable media looping");
@@ -238,6 +243,8 @@ struct MediaDecoder::State {
     converted.reset(av_frame_alloc());
     if (!codec || !packet || !frame || !converted) throw std::bad_alloc{};
     check(avcodec_parameters_to_context(codec.get(), stream.codecpar), "read codec parameters");
+    if (codec->width > 0 && codec->height > 0) check_pixel_limit(codec->width, codec->height);
+    codec->max_pixels = max_frame_pixels;
     codec->pkt_timebase = stream.time_base;
     check(avcodec_open2(codec.get(), decoder, nullptr), "open media decoder");
     // FFmpeg's librsvg decoder renders into Cairo's premultiplied ARGB32.
@@ -252,6 +259,7 @@ struct MediaDecoder::State {
     const int width = frame->width;
     const int height = frame->height;
     check(av_image_check_size(width, height, 0, nullptr), "validate decoded dimensions");
+    check_pixel_limit(width, height);
 
     DisplayFrame result;
     result.orientation = display_orientation(*frame, stream);

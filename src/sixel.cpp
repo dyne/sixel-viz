@@ -1,4 +1,5 @@
 #include "sixel.hpp"
+#include "pixel_limit.hpp"
 
 #include <algorithm>
 #include <exception>
@@ -88,6 +89,7 @@ std::size_t sixel_rgb_size(std::size_t width, std::size_t height) {
   if (width > max_size / channels / height) {
     throw std::runtime_error("SIXEL image byte count is out of range");
   }
+  check_pixel_limit(width, height);
   return width * height * channels;
 }
 

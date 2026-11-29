@@ -47,6 +47,14 @@ foreach(format IN ITEMS ppm qoi jxl)
     LABELS "media;media-optional" SKIP_RETURN_CODE 77)
 endforeach()
 
+add_executable(diagnostic_test diagnostic_test.cpp)
+target_link_libraries(diagnostic_test PRIVATE si_gallery)
+add_test(NAME cli.exception_diagnostic
+  COMMAND "${CMAKE_COMMAND}" "-Dprogram=$<TARGET_FILE:diagnostic_test>"
+    "-Dinput=${fixtures}/oriented.jpg" "-Ddiagnostic=write failed[?]detail[?]here"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/media_error.cmake")
+set_tests_properties(cli.exception_diagnostic PROPERTIES LABELS cli)
+
 function(add_media_error name input diagnostic)
   add_test(NAME media.${name}
     COMMAND "${CMAKE_COMMAND}" "-Dprogram=$<TARGET_FILE:si>"
@@ -56,6 +64,9 @@ function(add_media_error name input diagnostic)
 endfunction()
 add_media_error(corrupt_input "${fixtures}/corrupt.bin" "si: .*probe media format")
 add_media_error(audio_only "${fixtures}/audio-only.wav" "si: .*no video or image stream")
+# The valid SVG declares a canvas just beyond the frame limit.
+file(WRITE "${literal}/large.svg" "<svg xmlns='http://www.w3.org/2000/svg' width='8001' height='8000'><rect width='8' height='4'/></svg>")
+add_media_error(pixel_limit "${literal}/large.svg" "si: .*(media packet|media frame|megapixel limit|media decoder|read media streams)")
 add_media_error(secondary_input "${fixtures}/secondary-input.ffconcat" "si: .*open media")
 add_media_error(missing_pattern "${literal}/missing%03d.png" "si: cannot open")
 
@@ -181,7 +192,7 @@ add_test(NAME sdk.missing
 set_tests_properties(sdk.missing PROPERTIES LABELS cli)
 
 foreach(case IN ITEMS help version no_operand unknown_extra_option unknown_option missing_file
-                      directory spaces unicode end_options)
+                      directory spaces unicode end_options diagnostic_text)
   add_test(NAME cli.${case}
     COMMAND "${CMAKE_COMMAND}"
       ${cli_version_args}

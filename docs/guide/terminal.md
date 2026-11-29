@@ -26,6 +26,8 @@ Before drawing, `si` asks your terminal whether it supports SIXEL. If it reports
 si --force-sixel photo.jpg
 ```
 
+Images, video frames and output rasters have a limit of 64 million pixels each. For a larger image, resize it before running `si`. A smaller terminal window still requires `si` to decode the source frame.
+
 If `si` reports a media error, check the filename and try a known image. A file containing only audio has no video frame to display.
 
 ## Adjust the image size

@@ -120,6 +120,10 @@ pacing. Redirected batches use rows in an estimated 80-column grid. A narrow ter
 shows just the filename if the full caption would overflow. Redirected captions
 include the full paths.
 
+Each decoded frame and each output raster can contain up to 64 million pixels
+(width × height). This includes the raster produced when correcting the pixel
+aspect ratio. An 8K UHD frame (7680 × 4320) fits within the limit.
+
 Usage errors exit with status 2. Media or output errors exit with status 1 and
 write a message to stderr. Quitting with `q` or `Esc` exits with status 0. Ctrl+C exits with status 130.
 
