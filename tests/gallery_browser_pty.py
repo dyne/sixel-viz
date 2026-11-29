@@ -198,6 +198,45 @@ def navigation(program, work, fixture):
         ), selection
 
 
+def thumbnail_size(program, work):
+    source = work / "large.ppm"
+    source.write_bytes(b"P6\n640 480\n255\n" + b"\x31\x7c\xb2" * (640 * 480))
+    names = [f"{letter}-photo.ppm".encode() for letter in "abcdefghi"]
+    make_catalog(work, source, names)
+    with Terminal(program, work, ["-i", "--force-sixel", "photos"]) as terminal:
+        initial = terminal.pictures(4)
+        default_size = terminal.picture_size(initial)
+        assert b"0 selected  1-4 of 9" in terminal.output[:initial]
+        assert b"-/+" in terminal.output[:initial]
+
+        terminal.click(48, 13)  # Mark d, then enlarge its thumbnail.
+        terminal.send(b"+")
+        enlarged = terminal.pictures(1, initial)
+        assert b"1 selected  4-4 of 9" in terminal.output[initial:enlarged]
+        assert b">[x] d-photo.ppm" in terminal.output[initial:enlarged]
+        assert all(large > default for large, default in zip(terminal.picture_size(enlarged), default_size))
+
+        terminal.send(b"-")
+        restored = terminal.pictures(4, enlarged)
+        assert terminal.picture_size(restored) == default_size
+        terminal.send(b"-")
+        smaller = terminal.pictures(9, restored)
+        small_size = terminal.picture_size(smaller)
+        assert all(small < default for small, default in zip(small_size, default_size))
+        assert b"1 selected  1-9 of 9" in terminal.output[restored:smaller]
+        assert b">[x] d-photo.ppm" in terminal.output[restored:smaller]
+
+        terminal.click(60, 10)  # Select f in the new third column.
+        terminal.through(b"f-photo.ppm", smaller)
+        terminal.resize(60, 20)
+        resized = terminal.pictures(6, smaller)
+        assert terminal.picture_size(resized) == small_size
+        assert b"2 selected  1-6 of 9" in terminal.output[smaller:resized]
+        assert b">[x] f-photo.ppm" in terminal.output[smaller:resized]
+        terminal.send(b"q")
+        assert terminal.finish() == b"'photos/d-photo.ppm' 'photos/f-photo.ppm'\n"
+
+
 def still_preview(program, work, fixture):
     make_catalog(work, Path(fixture).with_suffix(".ppm"), [b"still.ppm"])
     with Terminal(program, work, ["-i", "photos"]) as terminal:
@@ -348,6 +387,8 @@ if __name__ == "__main__":
         work = Path(folder)
         if case == "navigation":
             navigation(program, work, fixture)
+        elif case == "thumbnail_size":
+            thumbnail_size(program, work)
         elif case == "still_preview":
             still_preview(program, work, fixture)
         elif case == "video_preview":

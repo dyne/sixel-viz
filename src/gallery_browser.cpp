@@ -18,6 +18,7 @@ extern "C" {
 #include <csignal>
 #include <cstdint>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -222,6 +223,9 @@ struct Grid {
   std::size_t rows = 1;
 };
 
+constexpr Dimensions tile_sizes[] = {{16, 4}, {26, 5}, {40, 8}, {60, 12}, {80, 16}};
+constexpr std::size_t default_tile_size_index = 2;
+
 class GalleryLayout {
 public:
   explicit GalleryLayout(Dimensions size)
@@ -236,17 +240,15 @@ public:
 
   ~GalleryLayout() { Clay_SetCurrentContext(previous_); }
 
-  Grid arrange(Dimensions size, std::size_t files) {
-    constexpr int tile_width = 40;
-    constexpr int tile_height = 8;
+  Grid arrange(Dimensions size, std::size_t files, Dimensions tile_size) {
     constexpr int gap = 1;
     const bool chrome = size.height >= 4;
     const int body = size.height - (chrome ? 2 : 0);
-    const int height = chrome ? std::min(body, tile_height) : 1;
+    const int height = chrome ? std::min(body, tile_size.height) : 1;
     Grid grid;
     // Only visible tiles enter the layout. Bound the raster work for unusually
     // large terminals, while allowing the viewport to reach every file.
-    grid.columns = std::min<std::size_t>(files, std::clamp(size.width / tile_width, 1, 24));
+    grid.columns = std::min<std::size_t>(files, std::clamp(size.width / tile_size.width, 1, 24));
     const auto file_rows = (files - 1) / grid.columns + 1;
     grid.rows = std::min<std::size_t>(file_rows, std::clamp((body + gap) / (height + gap), 1, 24));
 
@@ -451,11 +453,12 @@ private:
   std::vector<std::uint8_t> scaled_;
 };
 
-Dimensions thumbnail_bounds(const Viewport& view, Rect tile) {
-  constexpr int max_thumbnail = 384;
+Dimensions thumbnail_bounds(const Viewport& view, Rect tile, int preferred_tile_width) {
+  constexpr int default_max_thumbnail = 384;
+  const int max_thumbnail = default_max_thumbnail * preferred_tile_width / tile_sizes[default_tile_size_index].width;
   const int width = std::max(1, tile.width - (view.approximate && tile.width > 1 ? 1 : 0));
   const int height = tile.height - 1;
-  const auto pixels = [](int cells, int terminal_cells, int terminal_pixels) {
+  const auto pixels = [max_thumbnail](int cells, int terminal_cells, int terminal_pixels) {
     const auto span = static_cast<std::int64_t>(cells) * terminal_pixels / terminal_cells;
     return static_cast<int>(std::clamp<std::int64_t>(span, 1, max_thumbnail));
   };
@@ -468,7 +471,7 @@ struct Preview {
   std::string raster;
 };
 
-enum class BrowserAction { browse, preview, exit };
+enum class BrowserAction { browse, relayout, preview, exit };
 
 class Browser {
 public:
@@ -476,6 +479,7 @@ public:
 
   const std::vector<bool>& marked() const { return marked_; }
   const fs::path& focused_path() const { return paths_[focus_]; }
+  Dimensions tile_size() const { return tile_sizes[tile_size_index_]; }
 
   void resize(Grid grid) {
     const auto first = first_index();
@@ -499,9 +503,10 @@ public:
       const auto status = std::to_string(mark_count_) + " selected  " + std::to_string(first + 1) +
           "-" + std::to_string(end) + " of " + std::to_string(paths_.size());
       draw_label(grid_.header, status, TB_BOLD);
-      constexpr std::string_view help = "Arrows/hjkl Move  Enter/Space/Click Select  p/s Preview  Esc/q Done";
+      constexpr std::string_view help = "Arrows/hjkl Move  Enter/Space/Click Select  -/+ Size  p/s Preview  Esc/q Done";
+      constexpr std::string_view short_help = "Enter Select  -/+ Size  p/s Preview  Esc/q Done";
       draw_label(grid_.footer, grid_.footer.width >= static_cast<int>(help.size()) ? help :
-          grid_.footer.width >= 36 ? "Enter Select  p/s Preview  Esc/q Done" : "Enter  p/s  q", TB_DEFAULT);
+          grid_.footer.width >= static_cast<int>(short_help.size()) ? short_help : "Enter  -/+  p/s  q", TB_DEFAULT);
     }
     for (std::size_t index = first; index < end; ++index) {
       const auto tile = grid_.tiles[index - first];
@@ -523,7 +528,7 @@ public:
       check_interrupt();
       const auto tile = grid_.tiles[index - first];
       if (tile.height < 2) continue;
-      const auto size = thumbnail_bounds(view, tile);
+      const auto size = thumbnail_bounds(view, tile, tile_size().width);
       const auto& preview = thumbnail(index, size, render);
       if (!preview.raster.empty()) terminal.draw_raster(tile.x, tile.y + 1, preview.raster);
     }
@@ -532,6 +537,14 @@ public:
   BrowserAction handle_key(const tb_event& event) {
     if (event.key == TB_KEY_CTRL_C) throw PlaybackInterrupted{};
     if (exit_key(event)) return BrowserAction::exit;
+    if (event.ch == '-' && tile_size_index_ > 0) {
+      --tile_size_index_;
+      return BrowserAction::relayout;
+    }
+    if (event.ch == '+' && tile_size_index_ + 1 < std::size(tile_sizes)) {
+      ++tile_size_index_;
+      return BrowserAction::relayout;
+    }
     if (event.ch == 'p' || event.ch == 's') {
       press_.reset();
       return BrowserAction::preview;
@@ -647,6 +660,7 @@ private:
   std::size_t mark_count_ = 0;
   std::size_t focus_ = 0;
   std::size_t first_row_ = 0;
+  std::size_t tile_size_index_ = default_tile_size_index;
   Grid grid_;
   std::map<std::size_t, Preview> previews_;
   std::optional<Press> press_;
@@ -697,24 +711,27 @@ void browse_gallery(std::span<const fs::path> paths, Dimensions cell_size,
     const GalleryTerminal terminal(force_sixel);
     auto view = terminal.viewport(cell_size);
     GalleryLayout layout(view.cells);
-    browser.resize(layout.arrange(view.cells, paths.size()));
+    const auto relayout = [&] { browser.resize(layout.arrange(view.cells, paths.size(), browser.tile_size())); };
+    relayout();
     browser.draw(terminal, view, true, render);
     while (const auto event = terminal.event_until(TimePoint::max())) {
       const auto previous = browser.first_index();
       bool redraw = event->type == TB_EVENT_RESIZE;
       if (redraw) {
         view = terminal.viewport(cell_size);
-        browser.resize(layout.arrange(view.cells, paths.size()));
+        relayout();
       } else if (event->type == TB_EVENT_KEY) {
         const auto action = browser.handle_key(*event);
         if (action == BrowserAction::exit) break;
-        if (action == BrowserAction::preview) {
+        if (action == BrowserAction::relayout) {
+          relayout();
+          redraw = true;
+        } else if (action == BrowserAction::preview) {
           MediaPreview(terminal, cell_size).show(browser.focused_path());
           const auto resized = terminal.viewport(cell_size);
-          if (resized.cells.width != view.cells.width || resized.cells.height != view.cells.height) {
-            browser.resize(layout.arrange(resized.cells, paths.size()));
-          }
+          const bool cells_changed = resized.cells.width != view.cells.width || resized.cells.height != view.cells.height;
           view = resized;
+          if (cells_changed) relayout();
           redraw = true;
         }
       } else if (event->type == TB_EVENT_MOUSE) {

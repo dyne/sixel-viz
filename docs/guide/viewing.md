@@ -23,6 +23,8 @@ si -i wildlife/
 
 On Linux and macOS, the interactive gallery stays open while you browse. Move with the arrows or `h`/`j`/`k`/`l`. Toggle a selection with Enter, Space, or by clicking its thumbnail. Scroll by wheel, drag, or Page Up/Down. Tap and swipe work when your terminal forwards touch as mouse events.
 
+Press `-` for smaller thumbnails or `+` for larger ones. The grid reflows and keeps the focused item in view.
+
 Press `p` or `s` to view the focused item at full terminal size. Still images stay open until Esc or `q`. Videos and animated images play once, silently, and then return to the gallery. Esc and `q` also stop playback and return to the gallery.
 
 From the gallery, press Esc or `q` to return to the shell and print the selection on one line. Each path is relative to your working directory and quoted for pasting into Bash or Zsh. Use `si -i wildlife/ > selection.txt` to save just that line.
