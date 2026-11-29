@@ -3,6 +3,8 @@
 `si` puts photos and video in your terminal using SIXEL. Open a file on its own
 or browse a folder of images and video previews in two columns.
 
+[Project homepage and user guide](https://dyne.org/sixel-viz/)
+
 ## Install si
 
 ### Linux and Apple silicon macOS
@@ -211,3 +213,9 @@ GitHub Actions tags the tested commit on `main` and publishes the archives
 after all six builds and installed-media checks pass. Versioning follows
 conventional commits through the IETF Tools SemVer action.
 [Release workflow](.github/workflows/release.yml)
+
+## Work on the website
+
+From `docs/`, use Node 24 and run `npm ci`, then `npm run dev`. For a production preview, run `npm run build` followed by `npm run preview` and open the printed URL under `/sixel-viz/`. The site pins the Dyne Vite theme to a Git commit.
+
+The [Pages workflow](.github/workflows/pages.yml) builds website changes on pull requests and publishes changes merged or pushed to `main`. You can also run it manually from `main`.

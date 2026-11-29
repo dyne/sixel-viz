@@ -1,0 +1,15 @@
+{
+  "name": "sixel-viz-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vitepress dev",
+    "build": "vitepress build",
+    "preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "@dyne/vite-theme": "https://codeload.github.com/dyne/vite-theme/tar.gz/c485943e103fc1e7a50c6f45853d190f16f57583",
+    "vitepress": "1.6.4",
+    "vue": "3.5.44"
+  }
+}

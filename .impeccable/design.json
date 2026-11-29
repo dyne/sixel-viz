@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-29T13:12:25.849534+00:00",
+  "title": "Design System: sixel-viz",
+  "extensions": {
+    "breakpoints": [
+      {
+        "name": "stacked",
+        "value": "800px",
+        "purpose": "Stack the homepage introduction and guide index."
+      },
+      {
+        "name": "narrow-caption",
+        "value": "360px",
+        "purpose": "Stack the figure label and example selector."
+      }
+    ],
+    "motion": [
+      {
+        "name": "duration",
+        "value": "160ms",
+        "purpose": "Button foreground/background transitions; zero under reduced motion."
+      },
+      {
+        "name": "ease",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Shared button transition easing."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Install link",
+      "kind": "button",
+      "refersTo": "install",
+      "description": "Open the installation guide.",
+      "html": "<a href=\"./guide/\" class=\"ds-button\">Install si</a>",
+      "css": ".ds-button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0.7rem 1.35rem;border:1px solid transparent;border-radius:var(--dyne-radius-pill,999px);background:var(--dyne-accent,#984817);color:var(--dyne-on-accent,#ffffff);font:600 var(--dyne-text-sm,0.875rem)/1.4 var(--dyne-font-body,Inter,sans-serif);text-align:center;cursor:pointer;transition:background-color var(--dyne-duration,160ms) var(--dyne-ease,cubic-bezier(0.16,1,0.3,1)),color var(--dyne-duration,160ms) var(--dyne-ease,cubic-bezier(0.16,1,0.3,1))}.ds-button:hover{background:var(--dyne-accent-hover,#79350e);color:var(--dyne-on-accent,#ffffff)}.ds-button:focus-visible{outline:3px solid var(--dyne-focus,#423e8e);outline-offset:4px}.ds-button:active{transform:translateY(1px)}.ds-button:disabled{opacity:.55;cursor:not-allowed;transform:none}@media(prefers-reduced-motion:reduce){.ds-button{transition:none}.ds-button:active{transform:none}}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Show the command and its output together.",
+    "overview": "A folder contact sheet introduces the viewer. The Dyne theme carries the same type, colour and navigation into the user guide.",
+    "keyCharacteristics": [
+      "Real SIXEL image samples.",
+      "Syne headings, Inter prose and JetBrains Mono commands.",
+      "Warm page surfaces around a dark terminal example."
+    ]
+  }
+}
