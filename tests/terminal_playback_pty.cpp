@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cerrno>
 #include <charconv>
 #include <chrono>
@@ -39,8 +40,7 @@ void require(bool ok, const char* message) {
 
 class PtyProcess {
 public:
-  PtyProcess(const char* program, const char* input) {
-    winsize initial{30, 80, 640, 480};
+  PtyProcess(const char* program, const char* input, winsize initial) {
     child_ = forkpty(&master_, nullptr, nullptr, &initial);
     require(child_ >= 0, "could not start a process on a pseudoterminal");
     if (child_ == 0) {
@@ -170,8 +170,7 @@ void check_resize(PtyProcess& process) {
   const auto end = process.captured.find(st, still);
   require(end != std::string::npos, "expected a complete still after playback");
   const auto caption = std::string_view{process.captured}.substr(end + 2);
-  require(caption.starts_with("\0338") && caption.size() > 10 &&
-          caption[4] == '/' && caption[7] == '/' &&
+  require(caption.starts_with("\0338") && caption.substr(0, caption.find('\r')).ends_with("resize-motion.gif") &&
           process.captured.find(dcs, still + 2) == std::string::npos,
           "expected one final still and caption on the primary screen");
   std::cout << "PTY frames 480x300, 272x170, 400x250, 400x250, 400x250; shell returned 0\n";
@@ -208,6 +207,45 @@ void check_gallery(PtyProcess& process) {
   std::cout << "PTY gallery tiles flow independently with captions below each preview\n";
 }
 
+void check_gallery_width(PtyProcess& process, bool wide) {
+  process.expect_return(0, 2500ms, false);
+  const auto& output = process.captured;
+  std::size_t pos = 0;
+  for (int index = 0; index < 3; ++index) {
+    const auto start = output.find(dcs, pos);
+    const auto end = output.find(st, start);
+    require(start < end && end != output.npos, "missing preview at this terminal width");
+    const auto placement = std::string_view{output}.substr(pos, start - pos);
+    if (wide && index > 0) {
+      require(placement.ends_with(index == 1 ? "\033[41G" : "\033[81G"),
+              "previews should occupy three distinct columns at 120 cells");
+    } else {
+      require(placement.find('G') == placement.npos, "expected preview at the left margin");
+    }
+    pos = end + 2;
+  }
+  require(output.find(dcs, pos) == output.npos, "unexpected extra preview");
+}
+
+void check_estimated(PtyProcess& process, bool batch) {
+  process.expect_return(0, 2500ms, false);
+  const auto& output = process.captured;
+  std::size_t pos = 0;
+  const char* filenames[] = {"catalog/left.png", "catalog/right.svg", "catalog/third.gif"};
+  for (int i = 0; i < (batch ? 3 : 1); ++i) {
+    const auto start = output.find(dcs, pos);
+    const auto end = output.find(st, start);
+    require(start < end && end != output.npos, "missing preview with estimated cell size");
+    const auto label = output.find(filenames[i], pos);
+    require(label < start, "filename must precede its own preview with estimated cell size");
+    const auto after = std::string_view{output}.substr(label + std::string_view{filenames[i]}.size(),
+                                                       start - label - std::string_view{filenames[i]}.size());
+    require(std::count(after.begin(), after.end(), '\n') == 1,
+            "expected exactly one line break from filename to image");
+    pos = end + 2;
+  }
+}
+
 void check_hold_interrupt(PtyProcess& process) {
   const auto first = expect_picture(process, 0, 8, 4, false, 2500ms);
   process.interrupt();
@@ -241,10 +279,23 @@ void check_write_interrupt(PtyProcess& process) {
 int main(int argc, char** argv) {
   if (argc != 4) return 2;
   try {
-    PtyProcess process{argv[2], argv[3]};
     const std::string_view test = argv[1];
+    winsize size{30, 80, 640, 480};
+    if (test == "single_narrow") size = {30, 12, 96, 480};
+    if (test == "gallery_narrow") size = {30, 60, 480, 480};
+    if (test == "gallery_wide") size = {30, 120, 960, 480};
+    if (test.ends_with("_estimated")) size = {30, 120, 0, 0};
+    PtyProcess process{argv[2], argv[3], size};
     if (test == "resize") check_resize(process);
     else if (test == "gallery") check_gallery(process);
+    else if (test == "single_narrow") {
+      process.expect_return(0, 2500ms, false);
+      require(process.captured.find("left.png") != std::string::npos,
+              "a narrow caption must keep the filename visible");
+    } else if (test == "gallery_narrow" || test == "gallery_wide")
+      check_gallery_width(process, test == "gallery_wide");
+    else if (test == "gallery_estimated" || test == "single_estimated")
+      check_estimated(process, test == "gallery_estimated");
     else if (test == "interrupt_hold") check_hold_interrupt(process);
     else if (test == "interrupt_write") check_write_interrupt(process);
     else return 2;

@@ -6,9 +6,9 @@
 si wildlife/
 ```
 
-A folder produces a two-column contact sheet, oldest files first. `si` reads one directory level. It places each new preview in the column with more space below the last item.
+A folder produces a contact sheet, oldest files first. Allow 40 terminal character cells per preview column. An 80-cell terminal fits two columns, a 120-cell terminal fits three, and a narrower window can show one. `si` reads one directory level. It places each new preview in the column with the most space below its last item. If you resize the window while the folder is being drawn, the remaining previews use the new width.
 
-The caption below each preview gives its capture date (or modification date when there is no capture date), size and path relative to your current directory. Sizes use B, K, M and G in steps of 1024. A narrow column can shorten the caption.
+When the terminal reports pixel dimensions, the caption sits on the first text row below the preview. If only rows and columns are available, the caption sits immediately above the preview. It gives its capture date (or modification date when there is no capture date), size and path relative to your current directory. Sizes use B, K, M and G in steps of 1024. When the full caption would overflow the column, `si` shows the filename on its own. A trailing `~` means the filename itself was shortened.
 
 A play symbol marks videos in the sheet. The preview comes from about a tenth of the way through the clip, or from the first frame if timing or seeking is unavailable.
 
