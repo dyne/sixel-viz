@@ -89,6 +89,27 @@ void check_rotated(const char* path) {
   check_pixel(image, 1, 6, {255, 255, 255}, 12);
 }
 
+void check_bounded_video(const char* path) {
+  si::MediaDecoder decoder(path);
+  si::Dimensions bounds{10, 16};
+  decoder.set_video_fit([&](si::Dimensions source, AVRational sar) {
+    return si::fit_dimensions(source, sar, bounds);
+  });
+  const auto first = decoder.next_frame();
+  require(first && first->source_size.width == 16 && first->source_size.height == 32,
+          "scaled video must retain its oriented source dimensions");
+  std::vector<std::uint8_t> output;
+  const auto image = si::fit_frame(*first, bounds, output);
+  check_image(image, 4, 16);
+  require(image.bytes.data() == first->rgb.data() && first->rgb.size() == 4 * 16 * 3,
+          "decoded video should already fit the terminal with corrected pixel aspect");
+
+  bounds = {16, 32};
+  const auto second = decoder.next_frame();
+  require(second && second->width == 8 && second->height == 32 && second->rgb.size() == 8 * 32 * 3,
+          "the decoder must use new output dimensions after resize");
+}
+
 void check_range() {
   si::DisplayFrame source;
   source.width = 2;
@@ -116,6 +137,7 @@ int main(int argc, char** argv) {
     else if (test == "pixels") check_pixels();
     else if (test == "range") check_range();
     else if (test == "rotated" && argc == 3) check_rotated(argv[2]);
+    else if (test == "bounded_video" && argc == 3) check_bounded_video(argv[2]);
     else return 2;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

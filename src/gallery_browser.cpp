@@ -333,13 +333,19 @@ public:
 private:
   void play(const fs::path& path) {
     MediaDecoder decoder(path);
+    const bool video = decoder.is_video();
+    if (video) {
+      decoder.set_video_fit([&](Dimensions source, AVRational sar) {
+        return fit_dimensions(source, sar, view_.usable_pixels);
+      });
+    }
     auto first = decoder.next_frame();
     if (!first) throw std::runtime_error("Media has no displayable frame");
     if (auto second = decoder.next_frame()) {
       const auto hold = [&](TimePoint deadline, const DisplayFrame& frame) {
         if (!wait(deadline, &frame)) throw PlaybackQuit{};
       };
-      if (decoder.is_video()) {
+      if (video) {
         play_video(decoder, std::move(*first), std::move(second), {
           check_interrupt,
           [&] { return seek_keys_.take(); },

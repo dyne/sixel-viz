@@ -328,6 +328,35 @@ void check_seek_bounds(const std::filesystem::path& path) {
   require(next && next->pts == 250, "decoding did not resume after the landed picture");
 }
 
+void check_overloaded_video() {
+  const auto trace = [](std::optional<Milliseconds> maximum_gap) {
+    const auto frame = [](int index) {
+      si::DisplayFrame frame;
+      frame.pts = index;
+      frame.duration = 1;
+      frame.time_base = {1, 30};
+      return frame;
+    };
+    si::PlaybackClock::TimePoint now{3s};
+    int index = 2;
+    std::vector<std::int64_t> shown;
+    const si::PlaybackClock clock{[&] { return now; }, [&](auto until, const auto&) {
+      now = until;
+    }, maximum_gap};
+    si::play_once(frame(0), frame(1), {30, 1}, [&]() -> std::optional<si::DisplayFrame> {
+      now += 70ms;  // Each subsequent decode exceeds the frame interval.
+      if (index == 12) return std::nullopt;
+      return frame(index++);
+    }, [&](const si::DisplayFrame& shown_frame) { shown.push_back(*shown_frame.pts); }, &clock);
+    return shown;
+  };
+  require(trace({}) == std::vector<std::int64_t>{0, 11}, "fixture should reproduce an overloaded timeline");
+  const auto shown = trace(125ms);
+  require(shown.size() > 2 && shown.size() < 12 && shown.front() == 0 && shown.back() == 11,
+          "overloaded video should keep presenting pictures while dropping frames");
+  require(std::ranges::is_sorted(shown), "overloaded video presented old pictures out of order");
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -345,6 +374,10 @@ int main(int argc, char** argv) {
     }
     if (test == "seek_keys") {
       check_seek_keys();
+      return 0;
+    }
+    if (test == "overloaded_video") {
+      check_overloaded_video();
       return 0;
     }
     require(argc == 3, "fixture or capture path is required");

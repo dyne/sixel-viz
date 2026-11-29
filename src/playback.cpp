@@ -120,6 +120,7 @@ void play_once(DisplayFrame held, std::optional<DisplayFrame> pending, AVRationa
   Timeline timeline{held, frame_rate};
   const auto origin = clock->now();
   present(held);
+  auto last_presented = clock->maximum_frame_gap ? clock->now() : origin;
   if (!pending) pending = next_frame();
   if (!pending) {
     hold_until(*clock, deadline(clock->now(), timeline.final_duration(held)), held);
@@ -140,9 +141,12 @@ void play_once(DisplayFrame held, std::optional<DisplayFrame> pending, AVRationa
 
     offset = timeline.advance(*next);
     hold_until(*clock, starts, held);
-    if (clock->now() < deadline(origin, offset)) {
+    const auto now = clock->now();
+    if (now < deadline(origin, offset) ||
+        (clock->maximum_frame_gap && now - last_presented >= *clock->maximum_frame_gap)) {
       present(*pending);
       held = std::move(*pending);
+      if (clock->maximum_frame_gap) last_presented = clock->now();
     }
     pending = std::move(*next);
   }
@@ -163,6 +167,7 @@ void play_video(MediaDecoder& decoder, DisplayFrame first, std::optional<Display
   Microseconds start_position{};
   for (;;) {
     const auto start = Clock::now();
+    auto visible_position = start_position;
     const auto progress = [&] {
       const auto elapsed = std::chrono::duration_cast<Microseconds>(Clock::now() - start);
       return PlaybackProgress{start_position + std::min(elapsed, limit - start_position), duration};
@@ -171,7 +176,7 @@ void play_video(MediaDecoder& decoder, DisplayFrame first, std::optional<Display
       const auto skip = output.take_skip();
       if (skip == 0s || !first_pts) return;
       const auto end = duration ? *duration - 1us : limit;
-      const auto current = std::min(progress().position, end);
+      const auto current = std::min(visible_position, end);
       const auto target = std::clamp(current + skip, 0us, end);
       if (target == current) return;
       if (auto frame = decoder.seek(*first_pts, target, output.check_interrupt)) {
@@ -182,11 +187,13 @@ void play_video(MediaDecoder& decoder, DisplayFrame first, std::optional<Display
     const PlaybackClock clock{Clock::now, [&](TimePoint until, const DisplayFrame& frame) {
       do {
         seek_if_requested();
-        output.show_progress(progress());
+        const auto status = progress();
+        visible_position = status.position;
+        output.show_progress(status);
         output.wait_until(std::min(until, Clock::now() + 100ms), frame);
       } while (Clock::now() < until);
       seek_if_requested();
-    }};
+    }, 125ms};
     try {
       play_once(std::move(first), std::move(second), rate,
           [&] {
@@ -194,7 +201,18 @@ void play_video(MediaDecoder& decoder, DisplayFrame first, std::optional<Display
             seek_if_requested();
             return decoder.next_frame();
           },
-          [&](const DisplayFrame& frame) { output.present(frame, progress()); }, &clock);
+          [&](const DisplayFrame& frame) {
+            auto status = progress();
+            if (first_pts && frame.pts) {
+              // If rendering or decoding falls behind, report the frame actually
+              // on screen so the time and next seek do not run ahead of it.
+              if (const auto position = timestamp_offset(*frame.pts, *first_pts, time_base)) {
+                status.position = std::min(*position, limit);
+              }
+            }
+            visible_position = status.position;
+            output.present(frame, status);
+          }, &clock);
       return;
     } catch (SeekLanded& landed) {
       start_position = landed.position;
