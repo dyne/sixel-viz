@@ -149,11 +149,11 @@ Entry describe(const fs::path& path, const fs::path& working_directory, const Me
 }
 
 void report_error(const fs::path& path, std::string_view error) {
-  const auto name = printable(utf8_path(path)).text;
+  const auto name = utf8_path(path);
   if (error == "cannot open as a local file") {
-    std::cerr << "si: cannot open '" << name << "' as a local file\n";
+    report_diagnostic("cannot open '" + name + "' as a local file");
   } else {
-    std::cerr << "si: '" << name << "': " << error << '\n';
+    report_diagnostic("'" + name + "': " + std::string{error});
   }
 }
 
@@ -499,6 +499,10 @@ void display_single(const fs::path& path, const fs::path& cwd, Dimensions cell_s
   present(sink, layout, {thumbnail(std::move(first), layout.bounds(0), false), entry});
 }
 
+}
+
+void report_diagnostic(std::string_view message) {
+  std::cerr << "si: " << printable(message).text << '\n';
 }
 
 int display_gallery(std::span<const fs::path> paths, Dimensions cell_size, const SixelSink& sink) {

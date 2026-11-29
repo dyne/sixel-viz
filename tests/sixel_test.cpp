@@ -254,6 +254,8 @@ void bad_buffer() {
   expect_failure({pixels, 0, height, width * 3}, sink, "dimensions");
   expect_failure({pixels, std::numeric_limits<std::size_t>::max(), height, width * 3},
                  sink, "dimensions");
+  require(si::sixel_rgb_size(8000, 8000) == 192000000, "expected the exact pixel limit to fit");
+  expect_failure({pixels, 8001, 8000, 24003}, sink, "64 megapixel limit");
   expect_failure({pixels, 100000, 100000, 300000}, sink, "byte count");
   expect_failure({pixels, width, height, width * 3 - 1}, sink, "buffer");
   expect_failure({pixels, width, height, std::numeric_limits<std::size_t>::max()}, sink, "buffer");

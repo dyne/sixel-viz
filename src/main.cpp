@@ -150,7 +150,7 @@ int run(int argc, const Argument::value_type* const* argv) {
   } catch (const si::PlaybackInterrupted&) {
     return interrupted_error;
   } catch (const std::exception& error) {
-    std::cerr << "si: " << error.what() << '\n';
+    si::report_diagnostic(error.what());
     return media_error;
   }
 }

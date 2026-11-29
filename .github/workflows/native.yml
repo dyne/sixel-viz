@@ -6,6 +6,28 @@ permissions:
   contents: read
 
 jobs:
+  sanitizers:
+    name: Linux ASan and UBSan
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 20
+    steps:
+      - name: Install native build tools and media libraries
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates cmake git \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev librsvg2-2 ninja-build pkgconf python3
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test instrumented C++ and the installed CLI
+        env:
+          CXXFLAGS: -g1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
+        run: bash ci/native-check.sh linux "$RUNNER_TEMP"
+
   macos:
     name: macos installed media
     runs-on: macos-15
