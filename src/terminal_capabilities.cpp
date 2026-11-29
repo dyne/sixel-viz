@@ -134,12 +134,7 @@ Result query_tty(int fd) {
   return Result::unknown;
 }
 
-Result probe_stdout() {
-  if (!isatty(STDOUT_FILENO)) return Result::redirected;
-  // Use stdout's terminal even when stdin is a file or pipe.
-  const char* path = ttyname(STDOUT_FILENO);
-  const int fd = path ? open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC) : -1;
-  if (fd < 0) return Result::unknown;
+Result probe_tty(int fd) {
   termios saved{};
   Result result = Result::unknown;
   const auto foreground = tcgetpgrp(fd);
@@ -161,14 +156,23 @@ Result probe_stdout() {
       sigprocmask(SIG_SETMASK, &previous, nullptr);
     }
   }
+  return result;
+}
+
+Result probe_stdout() {
+  if (!isatty(STDOUT_FILENO)) return Result::redirected;
+  // Use stdout's terminal even when stdin is a file or pipe.
+  const char* path = ttyname(STDOUT_FILENO);
+  const int fd = path ? open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC) : -1;
+  if (fd < 0) return Result::unknown;
+  const auto result = probe_tty(fd);
   close(fd);
   return result;
 }
 #endif
-}
 
-void check_sixel_output() {
-  switch (probe_stdout()) {
+void require_sixel(Result result) {
+  switch (result) {
     case Result::unsupported:
       throw std::runtime_error("this terminal does not advertise SIXEL support. Use a SIXEL-capable terminal or pass --force-sixel if graphics are enabled.");
     case Result::unknown:
@@ -177,4 +181,11 @@ void check_sixel_output() {
       return;
   }
 }
+}
+
+void check_sixel_output() { require_sixel(probe_stdout()); }
+
+#ifndef _WIN32
+void check_sixel_terminal(int tty) { require_sixel(probe_tty(tty)); }
+#endif
 }

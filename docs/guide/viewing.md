@@ -12,6 +12,16 @@ When the terminal reports pixel dimensions, the caption sits on the first text r
 
 A play symbol marks videos in the sheet. The preview comes from about a tenth of the way through the clip, or from the first frame if timing or seeking is unavailable.
 
+## Browse and select interactively
+
+~~~sh
+si -i wildlife/
+~~~
+
+On Linux and macOS, the interactive gallery stays open while you browse. Move with the arrows or `h`/`j`/`k`/`l`. Toggle a selection with Space or by clicking its thumbnail. Scroll by wheel, drag, or Page Up/Down. Tap and swipe work when your terminal forwards touch as mouse events.
+
+Press Enter, Esc, or `q` to return to the shell and print the selection on one line. Each path is relative to your working directory and quoted for pasting into Bash or Zsh. Use `si -i wildlife/ > selection.txt` to save just that line.
+
 ## Open one file
 
 ```sh

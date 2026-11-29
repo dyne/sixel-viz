@@ -58,6 +58,16 @@ target_link_libraries(si_playback PUBLIC si_media)
 
 add_library(si_gallery STATIC src/gallery.cpp src/gallery_input.cpp)
 target_link_libraries(si_gallery PUBLIC si_playback si_sixel si_terminal si_fit)
+if(UNIX)
+  enable_language(C)
+  target_sources(si_gallery PRIVATE src/gallery_browser.cpp src/gallery_tui_libraries.c)
+  target_include_directories(si_gallery SYSTEM PRIVATE third_party/clay third_party/termbox2)
+  set_target_properties(si_gallery PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+  install(FILES third_party/clay/LICENSE.md DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/sixel-viz"
+    RENAME clay.txt)
+  install(FILES third_party/termbox2/LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/sixel-viz"
+    RENAME termbox2.txt)
+endif()
 
 add_executable(si src/main.cpp)
 target_include_directories(si PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")

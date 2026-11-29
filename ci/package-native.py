@@ -153,6 +153,8 @@ def main():
         bundle.mkdir()
         if args.platform == "macos":
             bundle_macos(program, bundle, directories)
+            notices = Path("licenses") / "sixel-viz"
+            shutil.copytree(program.parent.parent / "share" / notices, bundle / notices)
             env["PATH"] = "/usr/bin:/bin"
             archive_format = "gztar"
         else:

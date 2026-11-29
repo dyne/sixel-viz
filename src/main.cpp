@@ -32,7 +32,7 @@ namespace {
 constexpr int media_error = 1;
 constexpr int usage_error = 2;
 constexpr int interrupted_error = 130;
-constexpr auto usage = "Usage: si [--force-sixel] [--] INPUT...\n"
+constexpr auto usage = "Usage: si [-i] [--force-sixel] [--] INPUT...\n"
                        "       si --help\n"
                        "       si --version\n";
 constexpr auto help = R"(
@@ -40,19 +40,23 @@ View local images and play videos in a SIXEL-capable terminal.
 Each INPUT can be a file, folder, or wildcard pattern.
 
 Options:
-  --force-sixel  Skip the terminal capability check.
-  --help       Show this help.
-  --version    Show the build and component versions.
-  --           Treat the following arguments as paths, even if they start with '-'.
+  -i, --interactive  Browse thumbnails and print selected paths on exit (Linux/macOS).
+  --force-sixel       Skip the terminal capability check.
+  --help              Show this help.
+  --version           Show the build and component versions.
+  --                  Treat the following arguments as paths, even if they start with '-'.
 
 A single video or animated GIF plays silently once. Press q or Esc to quit, or Ctrl+C to interrupt.
 Folders are scanned one level deep. Gallery columns fit the terminal width.
+In the interactive gallery, use arrows or hjkl to move and Space or click to select.
+Press Enter, Esc or q to exit and print the selected paths.
 Quote patterns you want si to expand. Patterns support *, ?, and bracket sets.
 Set SI_CELL_SIZE=WIDTHxHEIGHT to override the estimated terminal cell size.
 
 Examples:
   si photo.jpg
   si photos/
+  si -i photos/
   si 'photos/*.jpg'
 )";
 
@@ -61,12 +65,16 @@ using Argument = std::wstring_view;
 constexpr Argument help_option = L"--help";
 constexpr Argument version_option = L"--version";
 constexpr Argument force_option = L"--force-sixel";
+constexpr Argument interactive_option = L"--interactive";
+constexpr Argument interactive_short = L"-i";
 constexpr Argument end_options = L"--";
 #else
 using Argument = std::string_view;
 constexpr Argument help_option = "--help";
 constexpr Argument version_option = "--version";
 constexpr Argument force_option = "--force-sixel";
+constexpr Argument interactive_option = "--interactive";
+constexpr Argument interactive_short = "-i";
 constexpr Argument end_options = "--";
 #endif
 
@@ -112,8 +120,18 @@ int run(int argc, const Argument::value_type* const* argv) {
 
   std::cerr << si::banner << '\n';
   int operand_index = 1;
-  const bool force_sixel = operand_index < argc && Argument{argv[operand_index]} == force_option;
-  if (force_sixel) ++operand_index;
+  bool force_sixel = false;
+  bool interactive = false;
+  for (; operand_index < argc; ++operand_index) {
+    const Argument option{argv[operand_index]};
+    if (!force_sixel && option == force_option) {
+      force_sixel = true;
+    } else if (!interactive && (option == interactive_option || option == interactive_short)) {
+      interactive = true;
+    } else {
+      break;
+    }
+  }
   const bool options_ended = operand_index < argc && Argument{argv[operand_index]} == end_options;
   if (options_ended) ++operand_index;
   if (argc <= operand_index) {
@@ -142,6 +160,7 @@ int run(int argc, const Argument::value_type* const* argv) {
     for (int i = operand_index; i < argc; ++i) paths.emplace_back(Argument{argv[i]});
     av_log_set_level(AV_LOG_QUIET);
     prepare_stdout();
+    if (interactive) return si::display_interactive_gallery(paths, *cell_size, force_sixel);
     if (!force_sixel) si::check_sixel_output();
     const si::SixelSink sink{write_stdout, [] { return std::fflush(stdout) == 0; }};
     return si::display_gallery(paths, *cell_size, sink);

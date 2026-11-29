@@ -139,5 +139,5 @@ printf 'Static ELF has no interpreter or dynamic library dependencies: %s\n' "$p
 "${runner[@]}" "$program" --help
 python3 "$source_dir/tests/installed_media.py" --program "$program" --work-root "$work" "${media_args[@]}"
 if [[ -n $asset ]]; then
-  tar -C "$work/stage/bin" -czf "$asset" si
+  tar -C "$work/stage/bin" -czf "$asset" si -C "$work/stage/share" licenses
 fi
