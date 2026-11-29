@@ -44,6 +44,11 @@ packed 8-bit RGB after compositing against black.
   red, green, blue and white in that order. The source PTS values are 1000,
   1120, 1360 and 1400 ms. The stream has no frame durations and the 25 fps
   guessed rate supplies the final 40 ms interval.
+- `seek-timeline.mkv` contains 100 seconds of lossless 8 × 4 FFV1 video at
+  4 fps, with keyframes eight seconds apart. The solid colors change every
+  ten seconds, starting with red, green, blue and yellow. At 60 seconds the
+  picture turns white. The terminal tests use the colors to check seek
+  destinations independently of the displayed timestamps.
 - `once-disposal.gif` has an 8 × 4 canvas and a GIF extension requesting
   infinite looping. Its first frame fills the canvas red and remains under
   subsequent transparent pixels. The second draws a green checkerboard in

@@ -47,6 +47,8 @@ Options:
   --                  Treat the following arguments as paths, even if they start with '-'.
 
 A single video or animated GIF plays silently once. Press q or Esc to quit, or Ctrl+C to interrupt.
+Video playback shows elapsed time, duration and a progress bar below the picture.
+Press Left or Right to seek 10 seconds. Rapid repeats increase the jump up to 60 seconds.
 Folders are scanned one level deep. Gallery columns fit the terminal width.
 In the interactive gallery, move with arrows or hjkl and select with Enter, Space or click.
 Press p or s for a full-terminal preview. Esc or q returns from the preview.

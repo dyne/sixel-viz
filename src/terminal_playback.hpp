@@ -1,6 +1,6 @@
 #pragma once
 
-#include "terminal.hpp"
+#include "playback_controls.hpp"
 
 #include <chrono>
 #include <functional>
@@ -29,6 +29,7 @@ struct TerminalWait {
   std::function<TimePoint()> now;
   std::function<void(TimePoint)> wait_until;
   std::function<std::optional<Viewport>()> measure;
+  std::function<bool()> seek_pending{};
 };
 
 void hold_terminal_frame(TerminalWait::TimePoint deadline, Dimensions bounds,
@@ -37,11 +38,13 @@ void hold_terminal_frame(TerminalWait::TimePoint deadline, Dimensions bounds,
 
 class TerminalPlayback {
 public:
-  explicit TerminalPlayback(Dimensions cell_size);
+  explicit TerminalPlayback(Dimensions cell_size, bool seek_enabled = false);
   ~TerminalPlayback();
 
   void check_interrupt() const;
-  void present(const DisplayFrame& frame);
+  std::chrono::seconds take_skip();
+  void present(const DisplayFrame& frame, std::optional<PlaybackProgress> progress = {});
+  void show_progress(PlaybackProgress progress);
   void hold_until(TerminalWait::TimePoint deadline, const DisplayFrame& frame);
   void finish();
 

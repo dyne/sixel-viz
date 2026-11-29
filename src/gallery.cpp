@@ -449,14 +449,23 @@ void present(const SixelSink& sink, const Layout& layout, Tile left, std::option
 void play_motion(MediaDecoder& decoder, DisplayFrame first, DisplayFrame second,
                  Dimensions cell_size, bool interactive, const SixelSink& sink) {
   if (interactive) {
-    TerminalPlayback terminal{cell_size};
-    const PlaybackClock clock{
-      steady_clock::now,
-      [&](auto until, const DisplayFrame& frame) { terminal.hold_until(until, frame); },
-    };
-    play_once(std::move(first), std::move(second), decoder.frame_rate(),
-        [&] { terminal.check_interrupt(); return decoder.next_frame(); },
-        [&](const DisplayFrame& frame) { terminal.present(frame); }, &clock);
+    const bool video = decoder.is_video();
+    TerminalPlayback terminal{cell_size, video};
+    const auto wait = [&](auto until, const DisplayFrame& frame) { terminal.hold_until(until, frame); };
+    if (video) {
+      play_video(decoder, std::move(first), std::move(second), {
+        [&] { terminal.check_interrupt(); },
+        [&] { return terminal.take_skip(); },
+        [&](const DisplayFrame& frame, PlaybackProgress status) { terminal.present(frame, status); },
+        [&](PlaybackProgress status) { terminal.show_progress(status); },
+        wait,
+      });
+    } else {
+      const PlaybackClock clock{steady_clock::now, wait};
+      play_once(std::move(first), std::move(second), decoder.frame_rate(),
+          [&] { terminal.check_interrupt(); return decoder.next_frame(); },
+          [&](const DisplayFrame& frame) { terminal.present(frame); }, &clock);
+    }
     terminal.finish();
   } else {
     std::vector<std::uint8_t> scaled;

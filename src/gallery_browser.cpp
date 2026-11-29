@@ -128,16 +128,20 @@ public:
       if (now >= deadline) return std::nullopt;
       const auto wait = deadline == TimePoint::max() ? 100ms :
           std::min(100ms, std::chrono::ceil<std::chrono::milliseconds>(deadline - now));
-      tb_event event{};
-      const auto result = tb_peek_event(&event, static_cast<int>(wait.count()));
-      check_interrupt();
-      if (result == TB_ERR_NO_EVENT || result == TB_ERR_NEED_MORE ||
-          ((result == TB_ERR_POLL || result == TB_ERR_READ) && tb_last_errno() == EINTR)) continue;
-      // termbox2 also returns TB_ERR for a partial UTF-8 key or end of input.
-      if (result == TB_ERR && tcgetpgrp(fd_) == getpgrp()) continue;
-      check_termbox(result, "read gallery input");
-      return event;
+      if (auto event = poll_event(static_cast<int>(wait.count()))) return event;
     }
+  }
+
+  std::optional<tb_event> poll_event(int timeout) const {
+    tb_event event{};
+    const auto result = tb_peek_event(&event, timeout);
+    check_interrupt();
+    if (result == TB_ERR_NO_EVENT || result == TB_ERR_NEED_MORE ||
+        ((result == TB_ERR_POLL || result == TB_ERR_READ) && tb_last_errno() == EINTR)) return std::nullopt;
+    // termbox2 also returns TB_ERR for a partial UTF-8 key or end of input.
+    if (result == TB_ERR && tcgetpgrp(fd_) == getpgrp()) return std::nullopt;
+    check_termbox(result, "read gallery input");
+    return event;
   }
 
   void draw_raster(int x, int y, std::string_view raster) const {
@@ -332,13 +336,29 @@ private:
     auto first = decoder.next_frame();
     if (!first) throw std::runtime_error("Media has no displayable frame");
     if (auto second = decoder.next_frame()) {
-      const PlaybackClock clock{Clock::now,
-          [&](TimePoint deadline, const DisplayFrame& frame) {
-            if (!wait(deadline, &frame)) throw PlaybackQuit{};
-          }};
-      play_once(std::move(*first), std::move(*second), decoder.frame_rate(),
-          [&] { check_interrupt(); return decoder.next_frame(); },
-          [&](const DisplayFrame& frame) { draw(frame); }, &clock);
+      const auto hold = [&](TimePoint deadline, const DisplayFrame& frame) {
+        if (!wait(deadline, &frame)) throw PlaybackQuit{};
+      };
+      if (decoder.is_video()) {
+        play_video(decoder, std::move(*first), std::move(second), {
+          check_interrupt,
+          [&] { return seek_keys_.take(); },
+          [&](const DisplayFrame& frame, PlaybackProgress progress) {
+            progress_ = progress;
+            draw(frame);
+          },
+          [&](PlaybackProgress progress) {
+            progress_ = progress;
+            draw_progress();
+          },
+          hold,
+        });
+      } else {
+        const PlaybackClock clock{Clock::now, hold};
+        play_once(std::move(*first), std::move(second), decoder.frame_rate(),
+            [&] { check_interrupt(); return decoder.next_frame(); },
+            [&](const DisplayFrame& frame) { draw(frame); }, &clock);
+      }
       return;
     }
     draw(*first);
@@ -346,16 +366,30 @@ private:
   }
 
   bool wait(TimePoint deadline, const DisplayFrame* frame, std::string_view error = {}) {
-    while (const auto event = terminal_.event_until(deadline)) {
-      if (event->type == TB_EVENT_KEY) {
-        if (event->key == TB_KEY_CTRL_C) throw PlaybackInterrupted{};
-        if (exit_key(*event)) return false;
+    const auto handle = [&](const tb_event& event) {
+      if (event.type == TB_EVENT_KEY) {
+        if (event.key == TB_KEY_CTRL_C) throw PlaybackInterrupted{};
+        if (exit_key(event)) return false;
+        if (frame && progress_ && (event.key == TB_KEY_ARROW_LEFT || event.key == TB_KEY_ARROW_RIGHT)) {
+          seek_keys_.press(event.key == TB_KEY_ARROW_LEFT ? SeekDirection::backward :
+              SeekDirection::forward, Clock::now());
+        }
       }
-      if (event->type == TB_EVENT_RESIZE) {
+      if (event.type == TB_EVENT_RESIZE) {
         view_ = terminal_.viewport(cell_size_);
         raster_size_.reset();
         if (frame) draw(*frame);
         else clear(error);
+      }
+      return true;
+    };
+    while (const auto event = terminal_.event_until(deadline)) {
+      if (!handle(*event)) return false;
+      if (seek_keys_.pending()) {
+        while (const auto queued = terminal_.poll_event(0)) {
+          if (!handle(*queued)) return false;
+        }
+        return true;
       }
     }
     return true;
@@ -364,8 +398,9 @@ private:
   void clear(std::string_view error = {}) {
     check_termbox(tb_invalidate(), "clear media preview");
     check_termbox(tb_clear(), "clear preview text");
+    progress_text_.clear();
     if (!error.empty()) draw_label({0, 0, view_.cells.width, 1}, error, TB_BOLD);
-    if (view_.cells.height > 1) {
+    if (view_.cells.height > 1 && (!progress_ || !error.empty())) {
       draw_label({0, view_.cells.height - 1, view_.cells.width, 1}, "Esc/q Back", TB_DEFAULT);
     }
     check_termbox(tb_present(), "show media preview controls");
@@ -384,12 +419,29 @@ private:
     const int x = center(view_.usable_pixels.width - size.width, view_.cells.width, view_.pixels.width);
     const int y = center(view_.usable_pixels.height - size.height, view_.cells.height, view_.pixels.height);
     terminal_.draw_frame(x, y, raster);
+    progress_row_ = playback_status_row(view_, size.height, y);
+    draw_progress();
+  }
+
+  void draw_progress() {
+    if (!progress_ || view_.cells.height < 2) return;
+    auto text = playback_status(*progress_, view_.cells.width - 1);
+    if (text == progress_text_) return;
+    const auto old_width = progress_text_.size();
+    progress_text_ = text;
+    if (text.size() < old_width) text.resize(old_width, ' ');
+    draw_label({0, progress_row_, view_.cells.width, 1}, text, TB_DEFAULT);
+    check_termbox(tb_present(), "show playback progress");
   }
 
   const GalleryTerminal& terminal_;
   Dimensions cell_size_;
   Viewport view_;
   std::optional<Dimensions> raster_size_;
+  SeekKeys seek_keys_;
+  std::optional<PlaybackProgress> progress_;
+  std::string progress_text_;
+  int progress_row_ = 0;
   std::vector<std::uint8_t> scaled_;
 };
 

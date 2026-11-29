@@ -90,7 +90,7 @@ BOOL WINAPI wake_on_control(DWORD event) {
 
 class TerminalDevice {
 public:
-  TerminalDevice() {
+  explicit TerminalDevice(bool seek_enabled) : seek_enabled_(seek_enabled) {
     const auto descriptor = _fileno(stdout);
     if (descriptor < 0) throw std::runtime_error("could not get console stdout");
     output_ = reinterpret_cast<HANDLE>(_get_osfhandle(descriptor));
@@ -98,6 +98,8 @@ public:
     try {
       event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
       if (!event_) windows_error(GetLastError(), "create playback interrupt event");
+      seek_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+      if (!seek_event_) windows_error(GetLastError(), "create playback seek event");
       const auto process = GetCurrentProcess();
       if (!DuplicateHandle(process, GetCurrentThread(), process, &thread_, THREAD_TERMINATE,
                            FALSE, 0)) {
@@ -118,7 +120,7 @@ public:
       const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
       DWORD input_mode = 0;
       if (GetConsoleMode(input, &input_mode)) {
-        keyboard_ = std::thread([this, input] { listen_for_quit(input); });
+        keyboard_ = std::thread([this, input] { listen_for_keys(input); });
       }
     } catch (...) {
       restore();
@@ -130,9 +132,16 @@ public:
 
   void check_interrupt() const { check_wait(WaitForSingleObject(event_, 0)); }
 
+  bool seek_pending() const { return keys_.pending(); }
+  std::chrono::seconds take_skip() { return keys_.take(); }
+
   void wait_until(TimePoint until) const {
+    const HANDLE handles[] = {event_, seek_event_};
     do {
-      check_wait(WaitForSingleObject(event_, timeout_ms(until)));
+      if (seek_pending()) return;
+      const auto result = WaitForMultipleObjects(2, handles, FALSE, timeout_ms(until));
+      check_wait(result);
+      if (result == WAIT_OBJECT_0 + 1 && seek_pending()) return;
     } while (Clock::now() < until);
   }
 
@@ -159,7 +168,7 @@ public:
   }
 
 private:
-  void listen_for_quit(HANDLE input) {
+  void listen_for_keys(HANDLE input) {
     // The same wakeup cancels a blocked WriteFile as well as a frame hold.
     const HANDLE handles[] = {event_, input};
     while (WaitForMultipleObjects(2, handles, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) {
@@ -172,6 +181,12 @@ private:
         quit_requested_.store(true);
         signal_playback();
         return;
+      }
+      if (seek_enabled_ && (key.wVirtualKeyCode == VK_LEFT || key.wVirtualKeyCode == VK_RIGHT)) {
+        const auto direction = key.wVirtualKeyCode == VK_LEFT ? SeekDirection::backward : SeekDirection::forward;
+        const auto now = Clock::now();
+        for (WORD repeat = 0; repeat < key.wRepeatCount; ++repeat) keys_.press(direction, now);
+        SetEvent(seek_event_);
       }
     }
   }
@@ -202,14 +217,18 @@ private:
     control_event = nullptr;
     ReleaseSRWLockExclusive(&control_lock);
     if (thread_) CloseHandle(thread_);
+    if (seek_event_) CloseHandle(seek_event_);
     if (event_) CloseHandle(event_);
   }
 
   HANDLE output_ = INVALID_HANDLE_VALUE;
   HANDLE event_ = nullptr;
+  HANDLE seek_event_ = nullptr;
   HANDLE thread_ = nullptr;
   std::thread keyboard_;
   std::atomic<bool> quit_requested_{false};
+  bool seek_enabled_;
+  SeekKeys keys_;
   DWORD mode_ = 0;
   bool handler_installed_ = false;
   bool mode_changed_ = false;
@@ -243,7 +262,7 @@ void wake_on_signal(int) noexcept {
 
 class TerminalDevice {
 public:
-  TerminalDevice() {
+  explicit TerminalDevice(bool seek_enabled) : seek_enabled_(seek_enabled) {
     if (pipe(wake_.data()) == -1) posix_error("create playback interrupt pipe");
     try {
       for (const int fd : wake_) {
@@ -302,7 +321,12 @@ public:
       } else if (escape_ == Escape::prefix) {
         escape_ = (key == '[' || key == 'O') ? Escape::sequence : Escape::none;
       } else if (escape_ == Escape::sequence) {
-        if (key >= '@' && key <= '~') escape_ = Escape::none;
+        if (key >= '@' && key <= '~') {
+          escape_ = Escape::none;
+          if (seek_enabled_ && (key == 'C' || key == 'D')) {
+            keys_.press(key == 'D' ? SeekDirection::backward : SeekDirection::forward, Clock::now());
+          }
+        }
       } else if (key == 'q') {
         throw PlaybackQuit{};
       }
@@ -313,6 +337,9 @@ public:
   void wait_until(TimePoint until) {
     wait_ready(false, true, until);
   }
+
+  bool seek_pending() const { return keys_.pending(); }
+  std::chrono::seconds take_skip() { return keys_.take(); }
 
   std::size_t write(std::span<const char> bytes, bool interruptible, TimePoint until) {
     const auto size = std::min(bytes.size(), write_chunk);
@@ -335,6 +362,7 @@ private:
                     {interruptible ? keyboard_ : -1, POLLIN, 0}};
     while (true) {
       if (interruptible) check_interrupt();
+      if (!output && seek_pending()) return true;
       const auto deadline = interruptible && escape_ == Escape::prefix ?
           std::min(until, escape_until_) : until;
       const int timeout = deadline == TimePoint::max() ? -1 : timeout_ms(deadline);
@@ -345,6 +373,7 @@ private:
       }
       if (fds[2].revents & (POLLHUP | POLLERR | POLLNVAL)) fds[2].fd = -1;
       if (interruptible) check_interrupt();
+      if (!output && seek_pending()) return true;
       if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
         throw std::runtime_error("terminal output is unavailable");
       }
@@ -363,6 +392,8 @@ private:
   }
 
   enum class Escape { none, prefix, sequence };
+  bool seek_enabled_;
+  SeekKeys keys_;
   Escape escape_ = Escape::none;
   TimePoint escape_until_{};
   int keyboard_ = -1;
@@ -382,11 +413,55 @@ bool same_size(Dimensions a, Dimensions b) {
 
 }
 
+void SeekKeys::press(SeekDirection direction, TimePoint now) {
+  const bool repeating = direction_ == direction && now - last_press_ <= 350ms;
+  step_ = repeating ? std::min(step_ + 10, 60) : 10;
+  direction_ = direction;
+  last_press_ = now;
+  const int skip = static_cast<int>(direction) * step_;
+  auto queued = pending_.load();
+  // Avoid queuing unbounded work if input outruns decoding.
+  while (!pending_.compare_exchange_weak(queued, std::clamp(queued + skip, -3600, 3600))) {}
+}
+
+std::string playback_status(PlaybackProgress progress, int columns) {
+  const auto clock_text = [](std::chrono::microseconds time) {
+    const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(time).count();
+    const auto pad = [](auto value) {
+      return (value < 10 ? "0" : "") + std::to_string(value);
+    };
+    return pad(seconds / 3600) + ':' + pad(seconds / 60 % 60) + ':' + pad(seconds % 60);
+  };
+  if (columns <= 0) return {};
+  auto text = clock_text(progress.position) + " / " +
+      (progress.duration ? clock_text(*progress.duration) : "--:--:--");
+  if (text.size() >= static_cast<std::size_t>(columns)) {
+    text.resize(columns);
+    return text;
+  }
+  const int width = std::min(24, columns - static_cast<int>(text.size()) - 3);
+  if (width > 0) {
+    const auto fraction = progress.duration && *progress.duration > 0us ? std::clamp(
+        static_cast<double>(progress.position.count()) / progress.duration->count(), 0.0, 1.0) : 0.0;
+    const int filled = static_cast<int>(fraction * width);
+    text += " [" + std::string(filled, '#') + std::string(width - filled, ' ') + ']';
+  }
+  return text;
+}
+
+int playback_status_row(const Viewport& view, int raster_height, int raster_row) {
+  if (view.approximate) return view.cells.height - 1;
+  const auto raster_rows = (static_cast<std::int64_t>(raster_height) * view.cells.height +
+      view.pixels.height - 1) / view.pixels.height;
+  return std::min(view.cells.height - 1, raster_row + static_cast<int>(raster_rows));
+}
+
 void hold_terminal_frame(TimePoint deadline, Dimensions bounds, const TerminalWait& wait,
                          const std::function<void(Dimensions)>& repaint) {
   constexpr auto interval = std::chrono::duration_cast<Clock::duration>(100ms);
   auto now = wait.now();
   while (now < deadline) {
+    if (wait.seek_pending && wait.seek_pending()) return;
     const auto viewport = wait.measure();
     if (viewport && !same_size(viewport->usable_pixels, bounds) && wait.now() < deadline) {
       bounds = viewport->usable_pixels;
@@ -400,7 +475,7 @@ void hold_terminal_frame(TimePoint deadline, Dimensions bounds, const TerminalWa
 }
 
 struct TerminalPlayback::State {
-  explicit State(Dimensions fallback) : cell_size(fallback) {}
+  State(Dimensions fallback, bool seek_enabled) : device(seek_enabled), cell_size(fallback) {}
 
   ~State() {
     try {
@@ -427,12 +502,15 @@ struct TerminalPlayback::State {
     entered = false;
   }
 
-  void draw(const DisplayFrame& frame, Dimensions new_bounds) {
+  void draw(const DisplayFrame& frame, const Viewport& view) {
     device.check_interrupt();
+    const auto new_bounds = view.usable_pixels;
     const auto picture = fit_frame(frame, new_bounds, pixels);
     const Dimensions size{static_cast<int>(picture.width), static_cast<int>(picture.height)};
-    if (raster && (!same_size(*raster, size) || !same_size(bounds, new_bounds))) {
+    if (raster && (!same_size(*raster, size) || !same_size(bounds, new_bounds) ||
+                   !same_size(viewport.cells, view.cells))) {
       control(clear_screen, true);
+      status_text.clear();
     }
     control(home, true);
     writing_picture = true;
@@ -443,20 +521,34 @@ struct TerminalPlayback::State {
     writing_picture = false;
     raster = size;
     bounds = new_bounds;
+    viewport = view;
+    draw_progress();
     device.check_interrupt();
+  }
+
+  void draw_progress() {
+    if (!progress || !raster || viewport.cells.height < 2) return;
+    auto text = playback_status(*progress, viewport.cells.width - 1);
+    if (text == status_text) return;
+    const auto row = playback_status_row(viewport, raster->height);
+    control("\033[" + std::to_string(row + 1) + ";1H\033[2K" + text, true);
+    status_text = std::move(text);
   }
 
   TerminalDevice device;
   Dimensions cell_size;
   Dimensions bounds;
+  Viewport viewport{};
   std::optional<Dimensions> raster;
+  std::optional<PlaybackProgress> progress;
+  std::string status_text;
   std::vector<std::uint8_t> pixels;
   bool entered = false;
   bool writing_picture = false;
 };
 
-TerminalPlayback::TerminalPlayback(Dimensions cell_size)
-    : state_(std::make_unique<State>(cell_size)) {
+TerminalPlayback::TerminalPlayback(Dimensions cell_size, bool seek_enabled)
+    : state_(std::make_unique<State>(cell_size, seek_enabled)) {
   state_->entered = true;
   state_->control(enter_screen, true);
 }
@@ -467,22 +559,35 @@ void TerminalPlayback::check_interrupt() const {
   state_->device.check_interrupt();
 }
 
-void TerminalPlayback::present(const DisplayFrame& frame) {
+std::chrono::seconds TerminalPlayback::take_skip() {
+  check_interrupt();
+  return state_->device.take_skip();
+}
+
+void TerminalPlayback::present(const DisplayFrame& frame, std::optional<PlaybackProgress> progress) {
   check_interrupt();
   const auto viewport = measure_stdout(state_->cell_size);
   if (!viewport) throw std::runtime_error("terminal output is unavailable");
-  state_->draw(frame, viewport->usable_pixels);
+  state_->progress = progress;
+  state_->draw(frame, *viewport);
+}
+
+void TerminalPlayback::show_progress(PlaybackProgress progress) {
+  state_->progress = progress;
+  state_->draw_progress();
 }
 
 void TerminalPlayback::hold_until(TimePoint deadline, const DisplayFrame& frame) {
   check_interrupt();
+  std::optional<Viewport> viewport;
   const TerminalWait wait{
     Clock::now,
     [&](auto until) { state_->device.wait_until(until); },
-    [&] { return measure_stdout(state_->cell_size); },
+    [&] { return viewport = measure_stdout(state_->cell_size); },
+    [&] { return state_->device.seek_pending(); },
   };
   hold_terminal_frame(deadline, state_->bounds, wait,
-      [&](Dimensions bounds) { state_->draw(frame, bounds); });
+      [&](Dimensions) { state_->draw(frame, *viewport); });
 }
 
 void TerminalPlayback::finish() {

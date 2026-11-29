@@ -136,13 +136,15 @@ add_playback_case(gif once-disposal.gif)
 add_playback_case(slow limited-yuv.mkv)
 add_playback_case(redirected limited-yuv.mkv)
 add_playback_case(resize once-disposal.gif)
+add_playback_case(seek_bounds seek-timeline.mkv)
 add_test(NAME playback.invalid_timestamps COMMAND playback_test invalid_timestamps)
+add_test(NAME playback.seek_keys COMMAND playback_test seek_keys)
 add_test(NAME playback.cancel_before_pending COMMAND playback_test cancel_before_pending)
 add_test(NAME playback.redirected_bytes COMMAND "${CMAKE_COMMAND}"
   ${cli_version_args}
   "-Dcase_name=playback_gif" "-Dprogram=$<TARGET_FILE:si>" "-Dverify=$<TARGET_FILE:playback_test>"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/playback-redirected" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake")
-set_tests_properties(playback.invalid_timestamps playback.cancel_before_pending playback.redirected_bytes
+set_tests_properties(playback.invalid_timestamps playback.seek_keys playback.cancel_before_pending playback.redirected_bytes
   PROPERTIES LABELS playback TIMEOUT 10)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE)
@@ -183,9 +185,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE)
 
   find_package(Python3 QUIET COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
-    foreach(case IN ITEMS navigation still_preview video_preview escape q_empty interrupt no_terminal)
+    foreach(case IN ITEMS navigation still_preview video_preview video_seek standalone_seek
+                          escape q_empty interrupt no_terminal)
       add_test(NAME gallery.interactive_${case}
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/gallery_browser_pty.py"
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/gallery_browser_pty.py"
           ${case} "$<TARGET_FILE:si>" "${fixtures}/two-colors.gif" "${CMAKE_CURRENT_BINARY_DIR}")
       set_tests_properties(gallery.interactive_${case} PROPERTIES LABELS cli TIMEOUT 15)
     endforeach()

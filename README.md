@@ -85,6 +85,11 @@ File contents determine whether `si` tries to open an image or video.
 Folder and wildcard scans skip unsupported files. Passing an unsupported file
 directly reports its detected type.
 
+During video playback, `si` shows `HH:MM:SS / HH:MM:SS` and a progress bar
+below the picture. Press Left or Right to jump ten seconds backward or
+forward. Holding an arrow increases the jumps up to sixty seconds. The same
+controls work in video previews from the gallery.
+
 ### Interactive gallery
 
 Run `si -i photos/` on Linux or macOS to keep a thumbnail grid open while you

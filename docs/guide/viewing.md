@@ -35,6 +35,12 @@ si wildlife/snake.mp4
 
 A photo fits the terminal window. A video or animated GIF plays once, silently. Resize the window during playback to refit the picture. Press `q` or `Esc` to stop playback and return to the shell, including over SSH. Neither key needs Enter. Ctrl+C also interrupts playback.
 
+During video playback, the line below the picture shows elapsed time, total
+duration, and a progress bar. Press Left or Right to jump ten seconds.
+Holding an arrow increases the jump up to sixty seconds. This also works when
+you open a video from the gallery with `p` or `s`. If the video has no known
+duration, the total is shown as `--:--:--`.
+
 ## Select some files
 
 ```sh
