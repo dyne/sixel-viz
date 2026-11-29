@@ -56,6 +56,10 @@ packed 8-bit RGB after compositing against black.
   draws blue pixels at (6, 1), (7, 1), (5, 2), (7, 2), (4, 3) and (5, 3),
   and requests background disposal. The frame delays are 2000, 120 and
   310 ms. The composed reference is tested at every pixel.
+- `seek-overload.mp4` has 16 × 16 H.264 frames with red at 0, 1, 2 and 3 µs
+  and green at 10 seconds. The opening burst misses its frame deadlines on
+  a terminal. The gallery test queues an arrow at playback start and checks
+  that the next displayed frame lands on green.
 - `resize-motion.gif` contains three 480 × 300 frames with delays of 4000,
   320 and 300 ms. The first alternates single-pixel red and yellow vertical
   stripes, the second is solid green and the third is solid blue. The first
