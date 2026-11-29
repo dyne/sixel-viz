@@ -5,6 +5,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import signal
 import shutil
 import struct
 import subprocess
@@ -60,10 +61,15 @@ class Terminal:
         return self
 
     def __exit__(self, *_):
-        if self.pid:
-            os.killpg(self.pid, 9)
-            os.waitpid(self.pid, 0)
-        os.close(self.master)
+        try:
+            if self.pid and not os.waitpid(self.pid, os.WNOHANG)[0]:
+                try:
+                    os.killpg(self.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                os.waitpid(self.pid, 0)
+        finally:
+            os.close(self.master)
 
     def resize(self, cols, rows, measured=True):
         width, height = (cols * 8, rows * 16) if measured else (0, 0)
@@ -103,6 +109,11 @@ class Terminal:
         self.receive(lambda output: len(RASTER.findall(output[start:])) >= count)
         return list(RASTER.finditer(self.output, start))[count - 1].end()
 
+    def confirm_sixel(self):
+        self.through(b"\x1b[c")
+        assert ENTER_SCREEN not in self.output
+        self.send(b"\x1b[?63;1;2;4;6c")
+
     def finish(self, code=0):
         self.through(RESULT + str(code).encode() + b"\r\n")
         assert os.waitstatus_to_exitcode(os.waitpid(self.pid, 0)[1]) == 0
@@ -136,9 +147,7 @@ def navigation(program, work, fixture):
     names = [f"{letter}-photo.gif".encode() for letter in "abcdefghi"]
     make_catalog(work, fixture, names)
     with Terminal(program, work, ["-i", "photos/"]) as terminal:
-        terminal.through(b"\x1b[c")
-        assert ENTER_SCREEN not in terminal.output
-        terminal.send(b"\x1b[?63;1;2;4;6c")
+        terminal.confirm_sixel()
         terminal.through(b"0 selected  1-4 of 9")
         initial = terminal.pictures(4)
         assert terminal.output.count(b"\x1b[3;1H\x1bP", 0, initial) == 1
@@ -183,13 +192,13 @@ def shell_round_trip(program, work, fixture):
     scan = cwd / "-scan.gif"
     shutil.copyfile(fixture, scan)
     os.utime(scan, (1699999999, 1699999999))
-    with Terminal(program, cwd, ["--force-sixel", "--interactive", "--", str(folder), "-scan.gif"],
+    with Terminal(program, cwd, ["--interactive", "--", str(folder), "-scan.gif"],
                   redirect=True) as terminal:
+        terminal.confirm_sixel()
         terminal.pictures(3)
         terminal.send(b" l j ")
         terminal.send(b"\x1b")
         shell_line = terminal.finish()
-        assert b"\x1b[c" not in terminal.output
     assert shell_line.count(b"\n") == 1
     assert all(32 <= byte < 127 for byte in shell_line[:-1])
     script = b"set -- " + shell_line + b"printf '%s\\0' \"$@\""
