@@ -1,2 +1,3 @@
 /ci/*.sh text eol=lf
 /ci/*.patch text eol=lf
+/docs/public/install.sh text eol=lf

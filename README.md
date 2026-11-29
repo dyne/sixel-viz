@@ -7,29 +7,41 @@ or browse a folder of images and video previews in two columns.
 
 ## Install si
 
-### Linux and Apple silicon macOS
+### Apple silicon macOS
+
+In Terminal, run this command to install or update `si` and use it immediately:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/dyne/sixel-viz/main/install.sh | bash
+curl -fsSL https://dyne.org/sixel-viz/install.sh | bash && export PATH="$HOME/.local/bin:$PATH"
 ```
 
-This installs `si` in `~/.local/bin` without root access. Add that directory
-to your `PATH` or run `~/.local/bin/si` directly. Set `SI_PREFIX` for another
-install prefix. Rerun the command to update.
+With the default zsh shell, the installer adds `~/.local/bin` to your zsh startup file if it is missing from `PATH`. Future terminal windows can then run `si`. The install includes FFmpeg, libsixel and their runtime libraries. No Homebrew or administrator access is needed.
+
+### Linux
+
+```sh
+curl -fsSL https://dyne.org/sixel-viz/install.sh | bash
+```
+
+Run `~/.local/bin/si` directly or put `~/.local/bin` on your `PATH` to use `si` from any directory.
+
+On both platforms, `~/.local/bin/si` launches the executable in `~/.local/lib/sixel-viz/current/`. Set `SI_PREFIX` to choose a different install prefix and add its `bin/` directory to your `PATH`.
 
 ### Windows x86-64
 
+In PowerShell, download and run the installer:
+
 ```powershell
 $installer = Join-Path $env:TEMP 'sixel-viz-install.ps1'
-Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/dyne/sixel-viz/main/install.ps1 -OutFile $installer
+Invoke-WebRequest -UseBasicParsing https://dyne.org/sixel-viz/install.ps1 -OutFile $installer
 powershell -NoProfile -ExecutionPolicy Bypass -File $installer
 ```
 
-The Windows installer prints the full path to `si.exe` under
-`%LOCALAPPDATA%\sixel-viz`. Run it with `& 'full\path\to\si.exe'`.
+Run the installed command with `& "$env:LOCALAPPDATA\sixel-viz\current\si.exe" --version`. If you set `SI_PREFIX`, the executable is in its `current\` directory instead.
 
-Both installers verify the archive's SHA-256 and keep bundled libraries
-with the executable.
+### Update an existing installation
+
+Rerun the same installer. It checks the downloaded archive against the release's SHA-256 checksum, a fingerprint calculated from the file's contents. A mismatch stops the update and leaves the installed copy in place. After verification, the installer replaces the executable and its bundled libraries. It also removes earlier installations stored in checksum-named directories under the same prefix.
 
 ### Install from an archive
 

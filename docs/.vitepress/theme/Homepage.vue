@@ -19,6 +19,10 @@ const guides = [
         <h1 id="intro-title">Photos and video <em>in your terminal.</em></h1>
         <p>Give <code>si</code> a folder and it draws a two-column contact sheet. Open a file on its own to see the photo or play the clip.</p>
         <a class="dyne-button" :href="withBase('/guide/')">Install si</a>
+        <div class="downloads" aria-label="Installer downloads">
+          <a :href="withBase('/install.sh')" download>Download Bash installer</a>
+          <a :href="withBase('/install.ps1')" download>Download PowerShell installer</a>
+        </div>
       </div>
 
       <figure class="example">
@@ -67,6 +71,8 @@ const guides = [
 h1, h2, .manual li span { font-family: var(--dyne-font-display); }
 h1 { font-size: clamp(2.7rem, 4.6vw, 4.6rem); line-height: 1.02; font-weight: 700; letter-spacing: -0.04em; }
 h1 em { display: block; color: var(--dyne-accent); font-style: normal; }
+.downloads { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin-top: 1rem; font-size: 0.9rem; color: var(--dyne-accent); }
+.downloads a { text-decoration: underline; text-underline-offset: 0.2em; }
 .pitch p { max-width: 34ch; margin: 1.6rem 0; font-size: 1.13rem; line-height: 1.6; }
 code, .terminal { font-family: var(--dyne-font-mono); }
 figure { min-width: 0; margin: 0; }

@@ -1,0 +1,53 @@
+name: Check release installers
+
+on:
+  push:
+    paths: ['docs/public/install.*', '.github/workflows/installers.yml']
+  pull_request:
+    paths: ['docs/public/install.*', '.github/workflows/installers.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Migrate and update the installed command
+        shell: bash
+        run: |
+          export SI_PREFIX="$RUNNER_TEMP/si prefix"
+          legacy="$SI_PREFIX/lib/sixel-viz/$(printf '%064d' 1)"
+          mkdir -p "$legacy"
+          touch "$legacy/si"
+          chmod +x "$legacy/si"
+          bash docs/public/install.sh
+          test ! -e "$legacy"
+          touch "$SI_PREFIX/lib/sixel-viz/current/obsolete"
+          bash docs/public/install.sh
+          test ! -e "$SI_PREFIX/lib/sixel-viz/current/obsolete"
+          "$SI_PREFIX/bin/si" --version
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Migrate and update the installed command
+        shell: powershell
+        run: |
+          $env:SI_PREFIX = Join-Path $env:RUNNER_TEMP 'si prefix'
+          $legacy = Join-Path $env:SI_PREFIX ('1' * 64)
+          New-Item -ItemType Directory -Path $legacy -Force | Out-Null
+          New-Item -ItemType File (Join-Path $legacy 'si.exe') | Out-Null
+          & ./docs/public/install.ps1
+          if (Test-Path -LiteralPath $legacy) { throw 'Legacy bundle survived migration' }
+          $old = Join-Path $env:SI_PREFIX 'current/obsolete'
+          New-Item -ItemType File $old | Out-Null
+          & ./docs/public/install.ps1
+          if (Test-Path -LiteralPath $old) { throw 'Obsolete file survived update' }
+          & (Join-Path $env:SI_PREFIX 'current/si.exe') --version
+          exit $LASTEXITCODE
