@@ -102,6 +102,12 @@ so redirected stdout carries the SIXEL output.
 
 ### Terminal size and redirected output
 
+Before drawing, `si` asks the terminal whether it supports SIXEL. This also
+works over SSH. If the terminal omits SIXEL from its reply or doesn't answer,
+`si` exits with status 1 before sending the image. If you know your terminal
+can display SIXEL, use `si --force-sixel photo.jpg` to skip the check.
+Writing to a file or pipe skips it automatically.
+
 `si` fits images to the terminal and leaves room for the shell prompt. When
 the terminal reports only rows and columns, `si` estimates each cell at
 8 × 16 pixels. Set `SI_CELL_SIZE=10x20` to try a different cell size. The

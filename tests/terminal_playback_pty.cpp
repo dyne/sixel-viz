@@ -40,7 +40,7 @@ void require(bool ok, const char* message) {
 
 class PtyProcess {
 public:
-  PtyProcess(const char* self, const char* program, const char* input, winsize initial) {
+  PtyProcess(const char* self, const char* program, const char* input, winsize initial, bool force) {
     child_ = forkpty(&master_, nullptr, nullptr, &initial);
     require(child_ >= 0, "could not start a process on a pseudoterminal");
     if (child_ == 0) {
@@ -50,9 +50,9 @@ public:
       settings.c_cc[VINTR] = 3;
       if (tcsetattr(STDIN_FILENO, TCSANOW, &settings) < 0) _exit(91);
       execl("/bin/sh", "sh", "-c",
-            "saved=$(\"$3\" --input-mode) || exit 93; trap ':' INT; printf 'SHELL-BEFORE\\n'; \"$1\" \"$2\"; "
+            "saved=$(\"$3\" --input-mode) || exit 93; trap ':' INT; printf 'SHELL-BEFORE\\n'; \"$1\" \"$4\" \"$2\"; "
             "status=$?; test \"$saved\" = \"$(\"$3\" --input-mode)\" || status=94; printf 'SHELL-AFTER=%s\\n' \"$status\"; exit \"$status\"",
-            "sh", program, input, self, static_cast<char*>(nullptr));
+            "sh", program, input, self, force ? "--force-sixel" : "--", static_cast<char*>(nullptr));
       _exit(92);
     }
   }
@@ -85,6 +85,12 @@ public:
     }
   }
 
+  void reply_to_probe(std::string_view response) {
+    read_through("\033[c", 0, 2500ms);
+    require(captured.find(dcs) == std::string::npos, "picture started before capability reply");
+    if (!response.empty()) type(response);
+  }
+
   void resize(winsize size) {
     require(ioctl(master_, TIOCSWINSZ, &size) == 0, "could not resize pseudoterminal");
   }
@@ -94,7 +100,8 @@ public:
             "could not send playback keys");
   }
 
-  void expect_return(int code, std::chrono::milliseconds budget, bool playback = true) {
+  void expect_return(int code, std::chrono::milliseconds budget, bool playback = true,
+                     std::string_view diagnostic = {}) {
     const auto prompt = read_through(shell_after, 0, budget);
     read_through("\n", prompt, budget);
     if (captured.compare(prompt, std::string{shell_after}.size() + 2, std::string{shell_after} + "94") == 0)
@@ -111,7 +118,12 @@ public:
       require(captured.find(shell_before) < prompt && entered == std::string::npos &&
               left == std::string::npos, "gallery needs to stay on the primary screen");
     }
-    require(captured.find("si: ") == std::string::npos, "CLI emitted an error diagnostic");
+    if (diagnostic.empty()) {
+      require(captured.find("si: ") == std::string::npos, "CLI emitted an error diagnostic");
+    } else {
+      require(captured.find(diagnostic) != std::string::npos, "missing capability diagnostic");
+      require(captured.find(dcs) == std::string::npos, "image data sent after failed probe");
+    }
     int status = 0;
     pid_t exited;
     do {
@@ -309,7 +321,24 @@ int main(int argc, char** argv) {
     if (test == "gallery_narrow") size = {30, 60, 480, 480};
     if (test == "gallery_wide") size = {30, 120, 960, 480};
     if (test.ends_with("_estimated")) size = {30, 120, 0, 0};
-    PtyProcess process{argv[0], argv[2], argv[3], size};
+    PtyProcess process{argv[0], argv[2], argv[3], size, test == "probe_force"};
+    if (test == "probe_force") {
+      process.expect_return(0, 2500ms, false);
+      require(process.captured.find("\033[c") == std::string::npos &&
+              process.captured.find(dcs) != std::string::npos, "force must draw without querying");
+      return 0;
+    }
+    if (test.starts_with("probe_")) {
+      const bool silent = test == "probe_silent";
+      const bool malformed = test == "probe_malformed";
+      const auto response = silent ? "" : malformed ? "\033[?64;4;c" :
+                            test == "probe_vt100" ? "\033[?1;4c" : "\033[?64;14;44c";
+      process.reply_to_probe(response);
+      process.expect_return(1, 2500ms, false, silent || malformed ?
+          "could not confirm SIXEL support" : "does not advertise SIXEL support");
+      return 0;
+    }
+    process.reply_to_probe("\033[?63;1;2;4;6c");
     if (test == "resize") check_resize(process);
     else if (test == "gallery") check_gallery(process);
     else if (test == "single_narrow") {

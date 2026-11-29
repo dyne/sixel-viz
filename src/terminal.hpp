@@ -28,6 +28,9 @@ inline constexpr Dimensions default_cell_size{8, 16};
 std::optional<Dimensions> parse_cell_size(std::string_view value);
 Viewport resolve_viewport(const TerminalMetrics& metrics,
     Dimensions fallback_cell_size = default_cell_size);
+// Throws before rendering if the terminal cannot confirm SIXEL. Redirected output passes through.
+void check_sixel_output();
+
 // Read the current terminal size attached to stdout. A redirected stream has no viewport.
 std::optional<Viewport> measure_stdout(Dimensions fallback_cell_size = default_cell_size);
 
