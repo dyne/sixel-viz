@@ -96,6 +96,7 @@ Run `si -i photos/` on Linux or macOS to keep a thumbnail grid open while you
 browse. Click a thumbnail or press Enter or Space to toggle its selection. Move with
 the arrows or `h`/`j`/`k`/`l`, and scroll with the mouse wheel, drag, or Page
 Up/Down. Tap and swipe work in terminals that forward touch as mouse events.
+Press `-` for smaller thumbnails or `+` for larger ones. The grid reflows to fit.
 
 Press `p` or `s` to open the focused item at full terminal size. Videos and
 animated images play once, silently. Esc or `q` takes you back to the gallery.

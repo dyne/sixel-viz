@@ -51,6 +51,7 @@ Video playback shows elapsed time, duration and a progress bar below the picture
 Press Left or Right to seek 10 seconds. Rapid repeats increase the jump up to 60 seconds.
 Folders are scanned one level deep. Gallery columns fit the terminal width.
 In the interactive gallery, move with arrows or hjkl and select with Enter, Space or click.
+Press - for smaller thumbnails and + for larger ones.
 Press p or s for a full-terminal preview. Esc or q returns from the preview.
 From the gallery, Esc or q exits and prints the selected paths.
 Quote patterns you want si to expand. Patterns support *, ?, and bracket sets.
