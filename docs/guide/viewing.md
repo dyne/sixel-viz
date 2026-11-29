@@ -11,6 +11,7 @@ A folder produces a contact sheet, oldest files first. Allow 40 terminal charact
 When the terminal reports pixel dimensions, the caption sits on the first text row below the preview. If only rows and columns are available, the caption sits immediately above the preview. It gives its capture date (or modification date when there is no capture date), size and path relative to your current directory. Sizes use B, K, M and G in steps of 1024. When the full caption would overflow the column, `si` shows the filename on its own. A trailing `~` means the filename itself was shortened.
 
 A play symbol marks videos in the sheet. The preview comes from about a tenth of the way through the clip, or from the first frame if timing or seeking is unavailable.
+The line immediately below a video’s caption shows its frame dimensions and duration in the form `size 1920 x 1080 - length 00:02:34`.
 
 `si` identifies files by their contents. It skips unsupported files when browsing a folder or expanding a pattern. If you pass an unsupported file directly, `si` reports its detected type.
 

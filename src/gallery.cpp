@@ -48,6 +48,7 @@ struct Entry {
   fs::path path;
   sys_time<microseconds> time;
   std::string label;
+  std::string video_details;
 };
 
 struct Label {
@@ -137,7 +138,8 @@ year_month_day local_date(sys_time<microseconds> time) {
           day{static_cast<unsigned>(local.tm_mday)}};
 }
 
-Entry describe(const fs::path& path, const fs::path& working_directory, const MediaDecoder& decoder) {
+Entry describe(const fs::path& path, const fs::path& working_directory,
+               const MediaDecoder& decoder, const DisplayFrame& frame) {
   const auto capture = decoder.capture_time();
   const auto time = capture ? sys_time<microseconds>{capture->instant} :
       floor<microseconds>(file_clock::to_sys(fs::last_write_time(path)));
@@ -148,8 +150,13 @@ Entry describe(const fs::path& path, const fs::path& working_directory, const Me
   const auto year = static_cast<unsigned>((int(date.year()) % 100 + 100) % 100);
   const auto formatted = two_digits(unsigned(date.day())) + '/' +
       two_digits(unsigned(date.month())) + '/' + two_digits(year);
+  std::string details;
+  if (decoder.is_video()) {
+    details = "size " + std::to_string(frame.width) + " x " + std::to_string(frame.height) +
+        " - length " + format_playback_time(decoder.duration());
+  }
   return {path, time, formatted + ' ' + human_size(fs::file_size(path)) + ' ' +
-          relative_name(path, working_directory)};
+          relative_name(path, working_directory), std::move(details)};
 }
 
 void report_error(const fs::path& path, std::string_view error) {
@@ -216,9 +223,12 @@ struct Layout {
   std::optional<Viewport> terminal;
   Viewport geometry;
   int columns = 1;
+  int minimum_rows;
 
-  Layout(std::optional<Viewport> viewport, Dimensions cell_size, std::size_t batch_items = 0)
-      : terminal(viewport), geometry(viewport.value_or(resolve_viewport({}, cell_size))) {
+  Layout(std::optional<Viewport> viewport, Dimensions cell_size, std::size_t batch_items = 0,
+         bool video_details = false)
+      : terminal(viewport), geometry(viewport.value_or(resolve_viewport({}, cell_size))),
+        minimum_rows(video_details ? 5 : 4) {
     // Leave room in each tile for a useful filename as well as its preview.
     constexpr int cells_per_tile = 40;
     if (!terminal && batch_items) {
@@ -243,17 +253,18 @@ struct Layout {
     return column_start(column + 1) - column_start(column) - gutter;
   }
 
-  std::optional<Dimensions> bounds(int column) const {
+  std::optional<Dimensions> bounds(int column, bool video_details = false) const {
     if (!terminal && columns == 1) return std::nullopt;
     const int start = column_start(column);
     const int width = column_pixels(start + caption_columns(column)) - column_pixels(start);
     const auto caption_pixels = terminal ?
-        (2LL * geometry.pixels.height + geometry.cells.height - 1) / geometry.cells.height : 0LL;
+        ((video_details ? 3LL : 2LL) * geometry.pixels.height + geometry.cells.height - 1) /
+            geometry.cells.height : 0LL;
     const auto height = std::max(1LL, geometry.usable_pixels.height - caption_pixels);
     return Dimensions{std::max(1, width), static_cast<int>(height)};
   }
 
-  bool position_raster() const { return terminal && geometry.cells.height >= 4; }
+  bool position_raster() const { return terminal && geometry.cells.height >= minimum_rows; }
   bool caption_above() const { return terminal && (geometry.approximate || !position_raster()); }
 
   std::string_view line_ending() const { return terminal ? "\r\n" : "\n"; }
@@ -343,16 +354,23 @@ Label caption(const Entry& entry, std::size_t cells) {
   return label;
 }
 
-void captions(const SixelSink& sink, const Layout& layout, const Entry& left, const Entry* right) {
-  const auto left_label = caption(left,
-      layout.terminal ? layout.caption_columns(0) : std::string_view::npos);
-  write_text(sink, left_label.text);
-  if (right) {
+void caption_line(const SixelSink& sink, const Layout& layout, const Label& left, std::string_view right) {
+  write_text(sink, left.text);
+  if (!right.empty()) {
     const auto column = static_cast<std::size_t>(layout.column_start(1));
-    write_text(sink, std::string(column > left_label.width ? column - left_label.width : 1, ' '));
-    write_text(sink, printable(right->label).text);
+    write_text(sink, std::string(column > left.width ? column - left.width : 1, ' '));
+    write_text(sink, right);
   }
   write_text(sink, layout.line_ending());
+}
+
+void captions(const SixelSink& sink, const Layout& layout, const Entry& left, const Entry* right) {
+  const auto width = layout.terminal ? layout.caption_columns(0) : std::string_view::npos;
+  caption_line(sink, layout, caption(left, width), right ? printable(right->label).text : "");
+  if (!left.video_details.empty() || (right && !right->video_details.empty())) {
+    caption_line(sink, layout, printable(left.video_details, width),
+        right ? right->video_details : "");
+  }
 }
 
 void end_row(const SixelSink& sink, const Layout& layout) {
@@ -384,7 +402,7 @@ public:
   void present(const SixelSink& sink, const Layout& layout, Tile tile, int column) {
     const ConsolePreviewMode mode(true);
     const int rows = layout.image_rows(tile.thumbnail.height);
-    const int tile_rows = rows + 2;  // Caption and a blank line.
+    const int tile_rows = rows + (tile.entry.video_details.empty() ? 2 : 3);
     auto& available = space_[column];
     const int advance = std::max(0, tile_rows - available);
     for (int& space : space_) {
@@ -395,15 +413,22 @@ public:
     const auto across = column ? cursor_column(layout.column_start(column)) : std::string{};
     write_text(sink, cursor_up(available) + across);
     const auto label = caption(tile.entry, layout.caption_columns(column)).text;
-    if (layout.caption_above()) {
+    const auto write_caption = [&] {
       write_text(sink, label);
+      if (!tile.entry.video_details.empty()) {
+        write_text(sink, "\r\n" + across);
+        write_text(sink, printable(tile.entry.video_details, layout.caption_columns(column)).text);
+      }
+    };
+    if (layout.caption_above()) {
+      write_caption();
       write_text(sink, "\r\n" + across);
     }
     encode_sixel(tile.thumbnail.image(), sink);
     write_text(sink, restore_cursor);
     if (!layout.caption_above()) {
       write_text(sink, cursor_up(available - rows) + across);
-      write_text(sink, label);
+      write_caption();
       write_text(sink, restore_cursor);
     }
     if (!sink.flush()) throw std::runtime_error("could not flush preview text");
@@ -478,10 +503,10 @@ void play_motion(MediaDecoder& decoder, DisplayFrame first, DisplayFrame second,
 
 void display_single(const fs::path& path, const fs::path& cwd, Dimensions cell_size, const SixelSink& sink) {
   const auto viewport = measure_stdout(cell_size);
-  const Layout layout(viewport, cell_size);
   MediaDecoder decoder(path);
   auto first = first_frame(decoder);
   const bool video = decoder.is_video();
+  const Layout layout(viewport, cell_size, 0, video);
   if (video) {
     if (auto second = decoder.next_frame()) {
       play_motion(decoder, std::move(first), std::move(*second), cell_size, viewport.has_value(), sink);
@@ -489,7 +514,7 @@ void display_single(const fs::path& path, const fs::path& cwd, Dimensions cell_s
     }
   }
 
-  const auto entry = describe(path, cwd, decoder);
+  const auto entry = describe(path, cwd, decoder, first);
   if (!video) {
     if (auto second = decoder.next_frame()) {
       // Keep a still on the primary screen when an animated image leaves
@@ -509,7 +534,7 @@ void display_single(const fs::path& path, const fs::path& cwd, Dimensions cell_s
       return;
     }
   }
-  present(sink, layout, {thumbnail(std::move(first), layout.bounds(0), false), entry});
+  present(sink, layout, {thumbnail(std::move(first), layout.bounds(0, video), false), entry});
 }
 
 std::vector<Entry> collect_entries(const GalleryInputs& inputs, const fs::path& cwd, bool& failed) {
@@ -517,8 +542,8 @@ std::vector<Entry> collect_entries(const GalleryInputs& inputs, const fs::path& 
   for (const auto& file : inputs.files) {
     try {
       MediaDecoder decoder(file.path);
-      first_frame(decoder);
-      entries.push_back(describe(file.path, cwd, decoder));
+      const auto frame = first_frame(decoder);
+      entries.push_back(describe(file.path, cwd, decoder, frame));
     } catch (const std::exception& error) {
       if (file.explicit_file) {
         report_error(file.path, error.what());
@@ -562,12 +587,16 @@ int display_gallery(std::span<const fs::path> paths, Dimensions cell_size, const
   const auto entries = collect_entries(inputs, cwd, failed);
   if (entries.empty()) return 1;
 
+  const bool video_details = std::ranges::any_of(entries, [](const Entry& entry) {
+    return !entry.video_details.empty();
+  });
   GalleryColumns columns;
   for (std::size_t index = 0; index < entries.size();) {
-    const Layout layout(measure_stdout(cell_size), cell_size, entries.size());
+    const Layout layout(measure_stdout(cell_size), cell_size, entries.size(), video_details);
     const auto load = [&](int column) -> std::optional<Thumbnail> {
       try {
-        return load_thumbnail(entries[index].path, layout.bounds(column));
+        const auto& entry = entries[index];
+        return load_thumbnail(entry.path, layout.bounds(column, !entry.video_details.empty()));
       } catch (const std::exception& error) {
         report_error(entries[index].path, error.what());
         failed = true;

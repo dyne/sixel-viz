@@ -243,6 +243,22 @@ void check_gallery_width(PtyProcess& process, bool wide) {
   require(output.find(dcs, pos) == output.npos, "unexpected extra preview");
 }
 
+void check_video_caption(PtyProcess& process, bool estimated) {
+  process.expect_return(0, 2500ms, false);
+  const std::string_view output = process.captured;
+  const auto raster = output.find(dcs);
+  const auto raster_end = output.find(st, raster);
+  const auto caption = output.find("catalog-video/clip.mkv");
+  const auto details = output.find("size 8 x 4 - length 00:01:40");
+  require(raster < raster_end && raster_end != output.npos && caption < details &&
+          details < output.find(shell_after), "missing video preview or metadata");
+  const auto between = output.substr(caption, details - caption);
+  require(std::count(between.begin(), between.end(), '\n') == 1,
+          "video details must be directly below the filename");
+  require(estimated ? details < raster : raster_end < caption,
+          "expected both caption lines beside the video preview");
+}
+
 void check_estimated(PtyProcess& process, bool batch) {
   process.expect_return(0, 2500ms, false);
   const auto& output = process.captured;
@@ -341,6 +357,8 @@ int main(int argc, char** argv) {
     process.reply_to_probe("\033[?63;1;2;4;6c");
     if (test == "resize") check_resize(process);
     else if (test == "gallery") check_gallery(process);
+    else if (test == "gallery_video_caption" || test == "gallery_video_caption_estimated")
+      check_video_caption(process, test.ends_with("_estimated"));
     else if (test == "single_narrow") {
       process.expect_return(0, 2500ms, false);
       require(process.captured.find("left.png") != std::string::npos,

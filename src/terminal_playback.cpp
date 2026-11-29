@@ -424,17 +424,18 @@ void SeekKeys::press(SeekDirection direction, TimePoint now) {
   while (!pending_.compare_exchange_weak(queued, std::clamp(queued + skip, -3600, 3600))) {}
 }
 
-std::string playback_status(PlaybackProgress progress, int columns) {
-  const auto clock_text = [](std::chrono::microseconds time) {
-    const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(time).count();
-    const auto pad = [](auto value) {
-      return (value < 10 ? "0" : "") + std::to_string(value);
-    };
-    return pad(seconds / 3600) + ':' + pad(seconds / 60 % 60) + ':' + pad(seconds % 60);
+std::string format_playback_time(std::optional<std::chrono::microseconds> time) {
+  if (!time) return "--:--:--";
+  const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(*time).count();
+  const auto pad = [](auto value) {
+    return (value < 10 ? "0" : "") + std::to_string(value);
   };
+  return pad(seconds / 3600) + ':' + pad(seconds / 60 % 60) + ':' + pad(seconds % 60);
+}
+
+std::string playback_status(PlaybackProgress progress, int columns) {
   if (columns <= 0) return {};
-  auto text = clock_text(progress.position) + " / " +
-      (progress.duration ? clock_text(*progress.duration) : "--:--:--");
+  auto text = format_playback_time(progress.position) + " / " + format_playback_time(progress.duration);
   if (text.size() >= static_cast<std::size_t>(columns)) {
     text.resize(columns);
     return text;
