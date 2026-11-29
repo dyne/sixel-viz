@@ -113,12 +113,13 @@ foreach(case IN ITEMS dimensions rounding pixels range)
   set_tests_properties(geometry.fit_${case} PROPERTIES LABELS geometry TIMEOUT 10)
 endforeach()
 add_test(NAME geometry.fit_rotated COMMAND fit_test rotated "${fixtures}/oriented.jpg")
+add_test(NAME geometry.fit_bounded_video COMMAND fit_test bounded_video "${fixtures}/covered.mp4")
 add_test(NAME geometry.fit_terminal COMMAND sixel_test fit_terminal)
 add_test(NAME geometry.fit_redirected COMMAND "${CMAKE_COMMAND}"
   ${cli_version_args}
   "-Dcase_name=anamorphic" "-Dprogram=$<TARGET_FILE:si>" "-Dverify=$<TARGET_FILE:sixel_test>"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/fit-redirected" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake")
-set_tests_properties(geometry.fit_rotated geometry.fit_terminal geometry.fit_redirected
+set_tests_properties(geometry.fit_rotated geometry.fit_bounded_video geometry.fit_terminal geometry.fit_redirected
   PROPERTIES LABELS geometry TIMEOUT 10)
 
 add_executable(playback_test playback_test.cpp)
@@ -139,12 +140,14 @@ add_playback_case(resize once-disposal.gif)
 add_playback_case(seek_bounds seek-timeline.mkv)
 add_test(NAME playback.invalid_timestamps COMMAND playback_test invalid_timestamps)
 add_test(NAME playback.seek_keys COMMAND playback_test seek_keys)
+add_test(NAME playback.overloaded_video COMMAND playback_test overloaded_video)
 add_test(NAME playback.cancel_before_pending COMMAND playback_test cancel_before_pending)
 add_test(NAME playback.redirected_bytes COMMAND "${CMAKE_COMMAND}"
   ${cli_version_args}
   "-Dcase_name=playback_gif" "-Dprogram=$<TARGET_FILE:si>" "-Dverify=$<TARGET_FILE:playback_test>"
   "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/playback-redirected" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake")
-set_tests_properties(playback.invalid_timestamps playback.seek_keys playback.cancel_before_pending playback.redirected_bytes
+set_tests_properties(playback.invalid_timestamps playback.seek_keys playback.overloaded_video
+  playback.cancel_before_pending playback.redirected_bytes
   PROPERTIES LABELS playback TIMEOUT 10)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE)

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "terminal.hpp"
+
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -34,6 +36,7 @@ struct DisplayFrame {
   AVRational time_base{0, 1};
   std::optional<std::int64_t> pts;
   std::optional<std::int64_t> duration;
+  Dimensions source_size;
 };
 
 struct CaptureTime {
@@ -51,6 +54,9 @@ public:
   std::optional<DisplayFrame> next_frame();
   std::optional<std::int64_t> declared_frame_count() const;
   AVRational frame_rate() const;
+  // Interactive playback can request the displayed dimensions before RGB conversion.
+  using VideoFit = std::function<Dimensions(Dimensions, AVRational)>;
+  void set_video_fit(VideoFit fit);
   std::optional<std::chrono::microseconds> duration() const;
   std::optional<DisplayFrame> seek(std::int64_t first_pts, std::chrono::microseconds position,
                                   const std::function<void()>& check_interrupt);

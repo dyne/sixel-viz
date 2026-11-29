@@ -14,6 +14,7 @@ struct PlaybackClock {
   std::function<TimePoint()> now;
   // The frame remains on screen throughout this wait and can be repainted.
   std::function<void(TimePoint, const DisplayFrame&)> wait_until;
+  std::optional<std::chrono::milliseconds> maximum_frame_gap{};
 };
 
 using NextFrame = std::function<std::optional<DisplayFrame>()>;

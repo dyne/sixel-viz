@@ -152,7 +152,8 @@ Entry describe(const fs::path& path, const fs::path& working_directory,
       two_digits(unsigned(date.month())) + '/' + two_digits(year);
   std::string details;
   if (decoder.is_video()) {
-    details = "size " + std::to_string(frame.width) + " x " + std::to_string(frame.height) +
+    details = "size " + std::to_string(frame.source_size.width) + " x " +
+        std::to_string(frame.source_size.height) +
         " - length " + format_playback_time(decoder.duration());
   }
   return {path, time, formatted + ' ' + human_size(fs::file_size(path)) + ' ' +
@@ -504,8 +505,14 @@ void play_motion(MediaDecoder& decoder, DisplayFrame first, DisplayFrame second,
 void display_single(const fs::path& path, const fs::path& cwd, Dimensions cell_size, const SixelSink& sink) {
   const auto viewport = measure_stdout(cell_size);
   MediaDecoder decoder(path);
-  auto first = first_frame(decoder);
   const bool video = decoder.is_video();
+  if (video && viewport) {
+    decoder.set_video_fit([cell_size](Dimensions source, AVRational sar) {
+      const auto current = measure_stdout(cell_size);
+      return fit_dimensions(source, sar, current ? std::optional{current->usable_pixels} : std::nullopt);
+    });
+  }
+  auto first = first_frame(decoder);
   const Layout layout(viewport, cell_size, 0, video);
   if (video) {
     if (auto second = decoder.next_frame()) {

@@ -267,12 +267,21 @@ struct MediaDecoder::State {
     DisplayFrame result;
     result.orientation = display_orientation(*frame, stream);
     const auto [swap_axes, flip_x, flip_y] = result.orientation;
-    result.width = swap_axes ? height : width;
-    result.height = swap_axes ? width : height;
+    result.source_size = swap_axes ? Dimensions{height, width} : Dimensions{width, height};
     auto sar = av_guess_sample_aspect_ratio(input.get(), input->streams[stream_index], frame.get());
     if (sar.num > 0 && sar.den > 0) {
       result.sample_aspect_ratio = swap_axes ? AVRational{sar.den, sar.num} : sar;
     }
+    auto size = result.source_size;
+    if (video_fit) {
+      size = video_fit(size, result.sample_aspect_ratio);
+      result.sample_aspect_ratio = {1, 1};
+      check_pixel_limit(size.width, size.height);
+    }
+    result.width = size.width;
+    result.height = size.height;
+    const int scaled_width = swap_axes ? size.height : size.width;
+    const int scaled_height = swap_axes ? size.width : size.height;
     result.source_color_range = frame->color_range == AVCOL_RANGE_UNSPECIFIED
         ? stream.codecpar->color_range : frame->color_range;
     result.source_color_space = frame->colorspace == AVCOL_SPC_UNSPECIFIED
@@ -283,32 +292,45 @@ struct MediaDecoder::State {
     }
     if (frame->duration > 0) result.duration = frame->duration;
 
+    const bool packed_video = video_fit && !swap_axes && !flip_x && !flip_y &&
+        !(descriptor->flags & AV_PIX_FMT_FLAG_ALPHA);
+    const auto output_format = packed_video ? AV_PIX_FMT_RGB24 : AV_PIX_FMT_RGBA;
     scaler.reset(sws_getCachedContext(scaler.release(), width, height, format,
-        width, height, AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr));
+        scaled_width, scaled_height, output_format, SWS_BILINEAR, nullptr, nullptr, nullptr));
     if (!scaler) throw std::runtime_error("could not prepare RGB conversion");
     const auto* coefficients = sws_getCoefficients(scale_coefficients(result.source_color_space));
     check(sws_setColorspaceDetails(scaler.get(), coefficients,
         full_range(*descriptor, result.source_color_range), coefficients, 1,
         0, 1 << 16, 1 << 16), "set media color range and matrix");
 
-    if (converted->width != width || converted->height != height) {
+    if (converted->width != scaled_width || converted->height != scaled_height ||
+        converted->format != output_format) {
       av_frame_unref(converted.get());
-      converted->width = width;
-      converted->height = height;
-      converted->format = AV_PIX_FMT_RGBA;
+      converted->width = scaled_width;
+      converted->height = scaled_height;
+      converted->format = output_format;
       check(av_frame_get_buffer(converted.get(), 0), "allocate RGB conversion frame");
     }
     if (sws_scale(scaler.get(), frame->data, frame->linesize, 0, height,
-                  converted->data, converted->linesize) != height) {
+                  converted->data, converted->linesize) != scaled_height) {
       throw std::runtime_error("could not convert every decoded pixel row");
     }
 
     const auto byte_count = av_image_get_buffer_size(AV_PIX_FMT_RGB24, result.width, result.height, 1);
     check(byte_count, "validate RGB frame size");
     result.rgb.resize(static_cast<std::size_t>(byte_count));
-    for (int y = 0; y < height; ++y) {
+    if (packed_video) {
+      // Ordinary opaque video can skip the per-pixel alpha and orientation pass.
+      const auto row_size = static_cast<std::size_t>(scaled_width) * 3;
+      for (int y = 0; y < scaled_height; ++y) {
+        std::memcpy(result.rgb.data() + y * row_size,
+            converted->data[0] + static_cast<std::ptrdiff_t>(y) * converted->linesize[0], row_size);
+      }
+      return result;
+    }
+    for (int y = 0; y < scaled_height; ++y) {
       const auto* row = converted->data[0] + static_cast<std::ptrdiff_t>(y) * converted->linesize[0];
-      for (int x = 0; x < width; ++x) {
+      for (int x = 0; x < scaled_width; ++x) {
         const int oriented_x = swap_axes ? y : x;
         const int oriented_y = swap_axes ? x : y;
         const int dx = flip_x ? result.width - 1 - oriented_x : oriented_x;
@@ -403,6 +425,7 @@ struct MediaDecoder::State {
   std::unique_ptr<AVFrame, FreeAv<av_frame_free>> converted;
   std::unique_ptr<SwsContext, decltype(&sws_freeContext)> scaler{nullptr, sws_freeContext};
   int stream_index = -1;
+  VideoFit video_fit;
   bool premultiplied = false;
   bool draining = false;
 };
@@ -423,6 +446,10 @@ std::optional<std::int64_t> MediaDecoder::declared_frame_count() const {
 AVRational MediaDecoder::frame_rate() const {
   auto* input = state_->input.get();
   return av_guess_frame_rate(input, input->streams[state_->stream_index], nullptr);
+}
+
+void MediaDecoder::set_video_fit(VideoFit fit) {
+  state_->video_fit = std::move(fit);
 }
 
 std::optional<std::chrono::microseconds> MediaDecoder::duration() const {
