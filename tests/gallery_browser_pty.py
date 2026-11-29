@@ -109,6 +109,12 @@ class Terminal:
         self.receive(lambda output: len(RASTER.findall(output[start:])) >= count)
         return list(RASTER.finditer(self.output, start))[count - 1].end()
 
+    def picture_size(self, end):
+        packet = self.output[self.output.rindex(b"\x1bP", 0, end):end]
+        size = re.search(rb'"\d+;\d+;(\d+);(\d+)', packet)
+        assert size, packet[:80]
+        return tuple(map(int, size.groups()))
+
     def confirm_sixel(self):
         self.through(b"\x1b[c")
         assert ENTER_SCREEN not in self.output
@@ -175,11 +181,63 @@ def navigation(program, work, fixture):
         terminal.resize(80, 20)
         wide = terminal.pictures(3, narrow)
         assert b"h-photo.gif" in terminal.output[narrow:wide]
-        terminal.send(b"\x1bOC \r")  # Right, mark h, and finish with Enter.
+        terminal.send(b"\x1bOC\rq")  # Right, mark h with Enter, and finish with q.
         selection = terminal.finish()
         assert selection == (
             b"'photos/a-photo.gif' 'photos/d-photo.gif' 'photos/e-photo.gif' 'photos/h-photo.gif'\n"
         ), selection
+
+
+def still_preview(program, work, fixture):
+    make_catalog(work, Path(fixture).with_suffix(".ppm"), [b"still.ppm"])
+    with Terminal(program, work, ["-i", "photos"]) as terminal:
+        terminal.confirm_sixel()
+        thumbnail = terminal.pictures(1)
+        assert terminal.picture_size(thumbnail) == (8, 4)
+
+        terminal.send(b"\rs")
+        preview = terminal.pictures(1, thumbnail)
+        controls = terminal.output[thumbnail:preview]
+        assert b"Esc/q" in controls and b"Back" in controls
+        assert terminal.picture_size(preview) == (608, 304)
+        terminal.resize(50, 16)
+        resized = terminal.pictures(1, preview)
+        assert terminal.picture_size(resized) == (400, 200)
+
+        terminal.send(b"\x1b")
+        gallery = terminal.pictures(1, resized)
+        assert b">[x] still.ppm" in terminal.output[resized:gallery]
+        assert terminal.picture_size(gallery) == (8, 4)
+        terminal.send(b"p")
+        second_preview = terminal.pictures(1, gallery)
+        assert terminal.picture_size(second_preview) == (400, 200)
+        terminal.send(b"q")
+        terminal.pictures(1, second_preview)
+        terminal.send(b"q")
+        assert terminal.finish() == b"'photos/still.ppm'\n"
+
+
+def video_preview(program, work, fixture):
+    make_catalog(work, Path(fixture).with_name("variable-rate.mkv"), [b"clip.mkv"])
+    with Terminal(program, work, ["-i", "photos"], redirect=True) as terminal:
+        terminal.confirm_sixel()
+        thumbnail = terminal.pictures(1)
+
+        terminal.send(b"\rp")
+        opening_frame = terminal.pictures(1, thumbnail)
+        assert terminal.picture_size(opening_frame) == (608, 304)
+        terminal.send(b"q")
+        gallery_label = terminal.through(b">[x] clip.mkv", opening_frame)
+        gallery = terminal.pictures(1, gallery_label)
+        assert terminal.picture_size(gallery) == (8, 4)
+
+        terminal.send(b"s")
+        second_frame = terminal.pictures(2, gallery)
+        assert terminal.picture_size(second_frame) == (608, 304)
+        gallery_label = terminal.through(b">[x] clip.mkv", second_frame)
+        terminal.pictures(1, gallery_label)
+        terminal.send(b"q")
+        assert terminal.finish() == b"'photos/clip.mkv'\n"
 
 
 def shell_round_trip(program, work, fixture):
@@ -234,6 +292,10 @@ if __name__ == "__main__":
         work = Path(folder)
         if case == "navigation":
             navigation(program, work, fixture)
+        elif case == "still_preview":
+            still_preview(program, work, fixture)
+        elif case == "video_preview":
+            video_preview(program, work, fixture)
         elif case == "escape":
             shell_round_trip(program, work, fixture)
         elif case == "q_empty":

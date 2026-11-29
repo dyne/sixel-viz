@@ -181,7 +181,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE)
 
   find_package(Python3 QUIET COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
-    foreach(case IN ITEMS navigation escape q_empty interrupt no_terminal)
+    foreach(case IN ITEMS navigation still_preview video_preview escape q_empty interrupt no_terminal)
       add_test(NAME gallery.interactive_${case}
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/gallery_browser_pty.py"
           ${case} "$<TARGET_FILE:si>" "${fixtures}/two-colors.gif" "${CMAKE_CURRENT_BINARY_DIR}")
