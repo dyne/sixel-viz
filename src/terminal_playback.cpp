@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <thread>
 #include <cerrno>
 #include <cstdio>
 #include <limits>
@@ -20,11 +22,10 @@
 #include <io.h>
 #include <windows.h>
 #else
-#include <atomic>
 #include <csignal>
 #include <fcntl.h>
 #include <poll.h>
-#include <thread>
+#include <termios.h>
 #include <unistd.h>
 #endif
 
@@ -58,8 +59,7 @@ SRWLOCK control_lock = SRWLOCK_INIT;
 HANDLE control_event = nullptr;
 HANDLE writing_thread = nullptr;
 
-BOOL WINAPI wake_on_control(DWORD event) {
-  if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT) return FALSE;
+BOOL signal_playback() {
   HANDLE signaled_event = nullptr;
   HANDLE writer = nullptr;
   AcquireSRWLockShared(&control_lock);
@@ -82,6 +82,10 @@ BOOL WINAPI wake_on_control(DWORD event) {
     }, [] { Sleep(1); });
   }
   return TRUE;
+}
+
+BOOL WINAPI wake_on_control(DWORD event) {
+  return (event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT) && signal_playback();
 }
 
 class TerminalDevice {
@@ -111,6 +115,11 @@ public:
         windows_error(GetLastError(), "enable virtual terminal output");
       }
       mode_changed_ = true;
+      const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+      DWORD input_mode = 0;
+      if (GetConsoleMode(input, &input_mode)) {
+        keyboard_ = std::thread([this, input] { listen_for_quit(input); });
+      }
     } catch (...) {
       restore();
       throw;
@@ -150,8 +159,28 @@ public:
   }
 
 private:
-  static void check_wait(DWORD result) {
-    if (result == WAIT_OBJECT_0) throw PlaybackInterrupted{};
+  void listen_for_quit(HANDLE input) {
+    // The same wakeup cancels a blocked WriteFile as well as a frame hold.
+    const HANDLE handles[] = {event_, input};
+    while (WaitForMultipleObjects(2, handles, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) {
+      INPUT_RECORD record{};
+      DWORD count = 0;
+      if (!ReadConsoleInputW(input, &record, 1, &count) || count == 0) return;
+      if (record.EventType != KEY_EVENT || !record.Event.KeyEvent.bKeyDown) continue;
+      const auto& key = record.Event.KeyEvent;
+      if (key.wVirtualKeyCode == VK_ESCAPE || key.uChar.UnicodeChar == L'q') {
+        quit_requested_.store(true);
+        signal_playback();
+        return;
+      }
+    }
+  }
+
+  void check_wait(DWORD result) const {
+    if (result == WAIT_OBJECT_0) {
+      if (quit_requested_.load()) throw PlaybackQuit{};
+      throw PlaybackInterrupted{};
+    }
     if (result == WAIT_FAILED) windows_error(GetLastError(), "wait for playback interrupt");
   }
 
@@ -162,6 +191,10 @@ private:
   }
 
   void restore() noexcept {
+    if (keyboard_.joinable()) {
+      SetEvent(event_);
+      keyboard_.join();
+    }
     if (mode_changed_) SetConsoleMode(output_, mode_);
     if (handler_installed_) SetConsoleCtrlHandler(wake_on_control, FALSE);
     AcquireSRWLockExclusive(&control_lock);
@@ -175,6 +208,8 @@ private:
   HANDLE output_ = INVALID_HANDLE_VALUE;
   HANDLE event_ = nullptr;
   HANDLE thread_ = nullptr;
+  std::thread keyboard_;
+  std::atomic<bool> quit_requested_{false};
   DWORD mode_ = 0;
   bool handler_installed_ = false;
   bool mode_changed_ = false;
@@ -232,6 +267,14 @@ public:
         posix_error("install playback interrupt handler");
       }
       handler_installed_ = true;
+      if (tcgetpgrp(STDIN_FILENO) == getpgrp() && tcgetattr(STDIN_FILENO, &input_mode_) == 0) {
+        auto keys = input_mode_;
+        keys.c_lflag &= ~(ICANON | ECHO | ECHONL);
+        keys.c_cc[VMIN] = 0;
+        keys.c_cc[VTIME] = 0;
+        if (tcsetattr(STDIN_FILENO, TCSANOW, &keys) == -1) posix_error("enable playback keys");
+        keyboard_ = STDIN_FILENO;
+      }
     } catch (...) {
       restore();
       throw;
@@ -240,15 +283,38 @@ public:
 
   ~TerminalDevice() { restore(); }
 
-  void check_interrupt() const {
+  void check_interrupt() {
     if (interrupted.load()) throw PlaybackInterrupted{};
+    if (keyboard_ < 0) return;
+
+    // A bare Esc and an arrow key begin with the same byte on a terminal.
+    // Allow a short inter-byte delay (including over SSH) for CSI/SS3 keys.
+    char bytes[64];
+    const auto n = ::read(keyboard_, bytes, sizeof(bytes));
+    if (n < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
+      posix_error("read playback keys");
+    }
+    for (ssize_t i = 0; i < n; ++i) {
+      const char key = bytes[i];
+      if (key == '\033') {
+        escape_ = Escape::prefix;
+        escape_until_ = Clock::now() + 60ms;
+      } else if (escape_ == Escape::prefix) {
+        escape_ = (key == '[' || key == 'O') ? Escape::sequence : Escape::none;
+      } else if (escape_ == Escape::sequence) {
+        if (key >= '@' && key <= '~') escape_ = Escape::none;
+      } else if (key == 'q') {
+        throw PlaybackQuit{};
+      }
+    }
+    if (escape_ == Escape::prefix && Clock::now() >= escape_until_) throw PlaybackQuit{};
   }
 
-  void wait_until(TimePoint until) const {
+  void wait_until(TimePoint until) {
     wait_ready(false, true, until);
   }
 
-  std::size_t write(std::span<const char> bytes, bool interruptible, TimePoint until) const {
+  std::size_t write(std::span<const char> bytes, bool interruptible, TimePoint until) {
     const auto size = std::min(bytes.size(), write_chunk);
     while (true) {
       if (interruptible) check_interrupt();
@@ -263,18 +329,22 @@ public:
   }
 
 private:
-  bool wait_ready(bool output, bool interruptible, TimePoint until) const {
+  bool wait_ready(bool output, bool interruptible, TimePoint until) {
     pollfd fds[] = {{output ? STDOUT_FILENO : -1, POLLOUT, 0},
-                    {interruptible ? wake_[0] : -1, POLLIN, 0}};
+                    {interruptible ? wake_[0] : -1, POLLIN, 0},
+                    {interruptible ? keyboard_ : -1, POLLIN, 0}};
     while (true) {
       if (interruptible) check_interrupt();
-      const auto timeout = until == TimePoint::max() ? -1 : timeout_ms(until);
-      const auto ready = poll(fds, 2, timeout);
-      if (interruptible) check_interrupt();
+      const auto deadline = interruptible && escape_ == Escape::prefix ?
+          std::min(until, escape_until_) : until;
+      const int timeout = deadline == TimePoint::max() ? -1 : timeout_ms(deadline);
+      const auto ready = poll(fds, 3, timeout);
       if (ready < 0) {
         if (errno == EINTR) continue;
         posix_error("wait for terminal output");
       }
+      if (fds[2].revents & (POLLHUP | POLLERR | POLLNVAL)) fds[2].fd = -1;
+      if (interruptible) check_interrupt();
       if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
         throw std::runtime_error("terminal output is unavailable");
       }
@@ -284,6 +354,7 @@ private:
   }
 
   void restore() noexcept {
+    if (keyboard_ >= 0) tcsetattr(STDIN_FILENO, TCSANOW, &input_mode_);
     signal_fd.store(-1);
     if (handler_installed_) sigaction(SIGINT, &previous_signal_, nullptr);
     while (signal_callbacks.load()) std::this_thread::yield();
@@ -291,6 +362,11 @@ private:
     for (const int fd : wake_) close(fd);
   }
 
+  enum class Escape { none, prefix, sequence };
+  Escape escape_ = Escape::none;
+  TimePoint escape_until_{};
+  int keyboard_ = -1;
+  termios input_mode_{};
   std::array<int, 2> wake_{};
   struct sigaction previous_signal_{};
   int previous_flags_ = 0;

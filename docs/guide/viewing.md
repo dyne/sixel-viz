@@ -19,7 +19,7 @@ si wildlife/egret.jpg
 si wildlife/snake.mp4
 ```
 
-A photo fits the terminal window. A video or animated GIF plays once, silently. Resize the window during playback to refit the picture. Let the clip finish or press Ctrl+C to return to the shell.
+A photo fits the terminal window. A video or animated GIF plays once, silently. Resize the window during playback to refit the picture. Press `q` or `Esc` to stop playback and return to the shell, including over SSH. Neither key needs Enter. Ctrl+C also interrupts playback.
 
 ## Select some files
 
