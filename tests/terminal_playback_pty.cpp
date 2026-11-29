@@ -40,7 +40,7 @@ void require(bool ok, const char* message) {
 
 class PtyProcess {
 public:
-  PtyProcess(const char* program, const char* input, winsize initial) {
+  PtyProcess(const char* self, const char* program, const char* input, winsize initial) {
     child_ = forkpty(&master_, nullptr, nullptr, &initial);
     require(child_ >= 0, "could not start a process on a pseudoterminal");
     if (child_ == 0) {
@@ -50,9 +50,9 @@ public:
       settings.c_cc[VINTR] = 3;
       if (tcsetattr(STDIN_FILENO, TCSANOW, &settings) < 0) _exit(91);
       execl("/bin/sh", "sh", "-c",
-            "saved=$(stty -g) || exit 93; trap ':' INT; printf 'SHELL-BEFORE\\n'; \"$1\" \"$2\"; "
-            "status=$?; test \"$saved\" = \"$(stty -g)\" || status=94; printf 'SHELL-AFTER=%s\\n' \"$status\"; exit \"$status\"",
-            "sh", program, input, static_cast<char*>(nullptr));
+            "saved=$(\"$3\" --input-mode) || exit 93; trap ':' INT; printf 'SHELL-BEFORE\\n'; \"$1\" \"$2\"; "
+            "status=$?; test \"$saved\" = \"$(\"$3\" --input-mode)\" || status=94; printf 'SHELL-AFTER=%s\\n' \"$status\"; exit \"$status\"",
+            "sh", program, input, self, static_cast<char*>(nullptr));
       _exit(92);
     }
   }
@@ -95,7 +95,10 @@ public:
   }
 
   void expect_return(int code, std::chrono::milliseconds budget, bool playback = true) {
-    const auto prompt = read_through(std::string{shell_after} + std::to_string(code), 0, budget);
+    const auto prompt = read_through(shell_after, 0, budget);
+    read_through("\n", prompt, budget);
+    if (captured.compare(prompt, std::string{shell_after}.size() + 2, std::string{shell_after} + "94") == 0)
+      throw std::runtime_error("playback changed the shell input settings");
     const auto entered = captured.find(start_screen);
     const auto left = captured.find(end_screen);
     if (playback) {
@@ -289,6 +292,15 @@ void check_write_interrupt(PtyProcess& process, bool quit) {
 }
 
 int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view{argv[1]} == "--input-mode") {
+    termios mode{};
+    if (tcgetattr(STDIN_FILENO, &mode) < 0) return 1;
+    // macOS tracks pending input in its own lflag bit when ICANON changes.
+    // Compare the keyboard settings, excluding the kernel's queue state.
+    std::cout << (mode.c_lflag & (ICANON | ECHO | ECHONL | ISIG)) << ' '
+              << int(mode.c_cc[VMIN]) << ' ' << int(mode.c_cc[VTIME]) << '\n';
+    return 0;
+  }
   if (argc != 4) return 2;
   try {
     const std::string_view test = argv[1];
@@ -297,7 +309,7 @@ int main(int argc, char** argv) {
     if (test == "gallery_narrow") size = {30, 60, 480, 480};
     if (test == "gallery_wide") size = {30, 120, 960, 480};
     if (test.ends_with("_estimated")) size = {30, 120, 0, 0};
-    PtyProcess process{argv[2], argv[3], size};
+    PtyProcess process{argv[0], argv[2], argv[3], size};
     if (test == "resize") check_resize(process);
     else if (test == "gallery") check_gallery(process);
     else if (test == "single_narrow") {
