@@ -49,6 +49,7 @@ struct Entry {
 struct Label {
   std::string text;
   std::size_t width = 0;
+  bool shortened = false;
 };
 
 std::string utf8_path(const fs::path& path) {
@@ -79,6 +80,7 @@ Label printable(std::string_view text, std::size_t columns = std::string_view::n
     if (result.width + width > columns) {
       if (result.width == columns) result.text.resize(previous_size);
       if (columns > 0) result.text += '~';
+      result.shortened = true;
       break;
     }
     if (width > 0) previous_size = result.text.size();
@@ -209,36 +211,48 @@ private:
 struct Layout {
   std::optional<Viewport> terminal;
   Viewport geometry;
-  int right_column;
+  int columns = 1;
 
-  Layout(std::optional<Viewport> viewport, Dimensions cell_size, bool batch)
-      : terminal(viewport), geometry(viewport.value_or(resolve_viewport({}, cell_size))),
-        right_column(batch && geometry.cells.width >= 3 ? geometry.cells.width / 2 : 0) {}
+  Layout(std::optional<Viewport> viewport, Dimensions cell_size, std::size_t batch_items = 0)
+      : terminal(viewport), geometry(viewport.value_or(resolve_viewport({}, cell_size))) {
+    // Leave room in each tile for a useful filename as well as its preview.
+    constexpr int cells_per_tile = 40;
+    if (!terminal && batch_items) {
+      columns = 2;  // Redirected batches retain their 80-cell, two-preview row format.
+    } else if (batch_items && position_raster()) {
+      columns = static_cast<int>(std::min<std::size_t>(batch_items,
+          std::max(1, geometry.cells.width / cells_per_tile)));
+    }
+  }
 
-  int column_pixels(int column) const {
-    return static_cast<int>(static_cast<std::int64_t>(column) * geometry.pixels.width /
+  int column_start(int column) const {
+    return static_cast<int>(static_cast<std::int64_t>(column) * geometry.cells.width / columns);
+  }
+
+  int column_pixels(int cell) const {
+    return static_cast<int>(static_cast<std::int64_t>(cell) * geometry.pixels.width /
                             geometry.cells.width);
   }
 
-  std::optional<Dimensions> bounds(bool right) const {
-    if (!terminal && right_column == 0) return std::nullopt;
-    const int width = right_column == 0 ? geometry.pixels.width :
-        right ? geometry.pixels.width - column_pixels(right_column) :
-                column_pixels(std::max(1, right_column - 1));
+  int caption_columns(int column) const {
+    const int gutter = column + 1 < columns ? 1 : 0;
+    return column_start(column + 1) - column_start(column) - gutter;
+  }
+
+  std::optional<Dimensions> bounds(int column) const {
+    if (!terminal && columns == 1) return std::nullopt;
+    const int start = column_start(column);
+    const int width = column_pixels(start + caption_columns(column)) - column_pixels(start);
     const auto caption_pixels = terminal ?
         (2LL * geometry.pixels.height + geometry.cells.height - 1) / geometry.cells.height : 0LL;
     const auto height = std::max(1LL, geometry.usable_pixels.height - caption_pixels);
     return Dimensions{std::max(1, width), static_cast<int>(height)};
   }
 
-  bool position_raster() const { return terminal && geometry.cells.height >= 3; }
+  bool position_raster() const { return terminal && geometry.cells.height >= 4; }
+  bool caption_above() const { return terminal && (geometry.approximate || !position_raster()); }
 
   std::string_view line_ending() const { return terminal ? "\r\n" : "\n"; }
-
-  int caption_columns(bool right) const {
-    if (right) return geometry.cells.width - right_column;
-    return right_column ? right_column - 1 : geometry.cells.width;
-  }
 
   int image_rows(std::size_t height) const {
     return static_cast<int>((static_cast<std::int64_t>(height) * geometry.cells.height +
@@ -319,19 +333,20 @@ std::string cursor_column(int column) {
   return "\x1b[" + std::to_string(column + 1) + "G";
 }
 
+Label caption(const Entry& entry, std::size_t cells) {
+  auto label = printable(entry.label, cells);
+  if (label.shortened) return printable(utf8_path(entry.path.filename()), cells);
+  return label;
+}
+
 void captions(const SixelSink& sink, const Layout& layout, const Entry& left, const Entry* right) {
-  const auto left_label = printable(left.label,
-      layout.terminal ? layout.caption_columns(false) : std::string_view::npos);
+  const auto left_label = caption(left,
+      layout.terminal ? layout.caption_columns(0) : std::string_view::npos);
   write_text(sink, left_label.text);
   if (right) {
-    if (layout.terminal) {
-      write_text(sink, cursor_column(layout.right_column));
-    } else {
-      const auto column = static_cast<std::size_t>(layout.right_column);
-      write_text(sink, std::string(column > left_label.width ? column - left_label.width : 1, ' '));
-    }
-    write_text(sink, printable(right->label,
-        layout.terminal ? layout.caption_columns(true) : std::string_view::npos).text);
+    const auto column = static_cast<std::size_t>(layout.column_start(1));
+    write_text(sink, std::string(column > left_label.width ? column - left_label.width : 1, ' '));
+    write_text(sink, printable(right->label).text);
   }
   write_text(sink, layout.line_ending());
 }
@@ -348,40 +363,45 @@ struct Tile {
 
 class GalleryColumns {
 public:
-  bool use(const Layout& layout) {
+  int next(const Layout& layout) {
     const auto [width, height] = layout.geometry.cells;
     const auto [pixel_width, pixel_height] = layout.geometry.pixels;
-    const bool positioned = layout.position_raster() && layout.right_column > 0;
-    if (!positioned || width != cells_.width || height != cells_.height ||
-        pixel_width != pixels_.width || pixel_height != pixels_.height) {
-      // Start a new group if the terminal reflows or the column widths change.
-      left_space_ = right_space_ = 0;
+    if (width != cells_.width || height != cells_.height ||
+        pixel_width != pixels_.width || pixel_height != pixels_.height ||
+        space_.size() != static_cast<std::size_t>(layout.columns)) {
+      // A resize starts a fresh group below the last tile.
+      space_.assign(layout.columns, 0);
       cells_ = {width, height};
       pixels_ = {pixel_width, pixel_height};
     }
-    return positioned;
+    return static_cast<int>(std::max_element(space_.begin(), space_.end()) - space_.begin());
   }
 
-  bool next_is_right() const { return right_space_ > left_space_; }
-
-  void present(const SixelSink& sink, const Layout& layout, Tile tile, bool right) {
+  void present(const SixelSink& sink, const Layout& layout, Tile tile, int column) {
     const ConsolePreviewMode mode(true);
-    const int image_rows = layout.image_rows(tile.thumbnail.height);
-    const int tile_rows = image_rows + 2;  // Caption and a blank line.
-    auto& available = right ? right_space_ : left_space_;
-    // Keep the saved cursor below both columns. Extend the terminal only when
-    // the next tile needs more rows than are available above that cursor.
+    const int rows = layout.image_rows(tile.thumbnail.height);
+    const int tile_rows = rows + 2;  // Caption and a blank line.
+    auto& available = space_[column];
     const int advance = std::max(0, tile_rows - available);
-    left_space_ += advance;
-    right_space_ += advance;
+    for (int& space : space_) {
+      // Once a row has scrolled off screen it is no longer available.
+      space = std::min(space + advance, layout.geometry.cells.height - 1);
+    }
     write_text(sink, "\r" + std::string(advance, '\n') + "\x1b" "7");
-    const auto column = right ? cursor_column(layout.right_column) : std::string{};
-    write_text(sink, cursor_up(available) + column);
+    const auto across = column ? cursor_column(layout.column_start(column)) : std::string{};
+    write_text(sink, cursor_up(available) + across);
+    const auto label = caption(tile.entry, layout.caption_columns(column)).text;
+    if (layout.caption_above()) {
+      write_text(sink, label);
+      write_text(sink, "\r\n" + across);
+    }
     encode_sixel(tile.thumbnail.image(), sink);
     write_text(sink, restore_cursor);
-    write_text(sink, cursor_up(available - image_rows) + column);
-    write_text(sink, printable(tile.entry.label, layout.caption_columns(right)).text);
-    write_text(sink, restore_cursor);
+    if (!layout.caption_above()) {
+      write_text(sink, cursor_up(available - rows) + across);
+      write_text(sink, label);
+      write_text(sink, restore_cursor);
+    }
     if (!sink.flush()) throw std::runtime_error("could not flush preview text");
     available -= tile_rows;
   }
@@ -389,15 +409,21 @@ public:
 private:
   Dimensions cells_;
   Dimensions pixels_;
-  int left_space_ = 0;
-  int right_space_ = 0;
+  std::vector<int> space_;
 };
 
 void present(const SixelSink& sink, const Layout& layout, Tile left, std::optional<Tile> right = {}) {
   const ConsolePreviewMode mode(layout.terminal.has_value());
+  if (layout.caption_above()) {
+    // Let the terminal advance past a single image when its cell height is unknown.
+    captions(sink, layout, left.entry, nullptr);
+    encode_sixel(left.thumbnail.image(), sink);
+    end_row(sink, layout);
+    return;
+  }
   if (layout.position_raster()) {
-    // Reserve the raster rows before drawing, then restore the cursor just
-    // below them regardless of where the terminal leaves it after SIXEL.
+    // Reserve room for the shell prompt even when the emulator leaves its
+    // cursor beside the SIXEL. Only measured geometry can anchor a label below.
     const auto rows = layout.image_rows(left.thumbnail.height);
     write_text(sink, "\r" + std::string(rows, '\n') + "\x1b" "7");
     write_text(sink, cursor_up(rows));
@@ -405,7 +431,7 @@ void present(const SixelSink& sink, const Layout& layout, Tile left, std::option
     write_text(sink, restore_cursor);
   } else {
     if (right) {
-      const auto row = compose_row(left.thumbnail, right->thumbnail, layout.column_pixels(layout.right_column));
+      const auto row = compose_row(left.thumbnail, right->thumbnail, layout.column_pixels(layout.column_start(1)));
       encode_sixel(row.image(), sink);
     } else {
       encode_sixel(left.thumbnail.image(), sink);
@@ -439,7 +465,7 @@ void play_motion(MediaDecoder& decoder, DisplayFrame first, DisplayFrame second,
 
 void display_single(const fs::path& path, const fs::path& cwd, Dimensions cell_size, const SixelSink& sink) {
   const auto viewport = measure_stdout(cell_size);
-  const Layout layout(viewport, cell_size, false);
+  const Layout layout(viewport, cell_size);
   MediaDecoder decoder(path);
   auto first = first_frame(decoder);
   const bool video = decoder.is_video();
@@ -459,8 +485,8 @@ void display_single(const fs::path& path, const fs::path& cwd, Dimensions cell_s
       if (viewport) still = first;
       play_motion(decoder, std::move(first), std::move(*second), cell_size, viewport.has_value(), sink);
       if (still) {
-        const Layout resized(measure_stdout(cell_size), cell_size, false);
-        const auto preview = thumbnail(std::move(*still), resized.bounds(false), false);
+        const Layout resized(measure_stdout(cell_size), cell_size);
+        const auto preview = thumbnail(std::move(*still), resized.bounds(0), false);
         present(sink, resized, {preview, entry});
       } else {
         write_text(sink, "\n");
@@ -470,7 +496,7 @@ void display_single(const fs::path& path, const fs::path& cwd, Dimensions cell_s
       return;
     }
   }
-  present(sink, layout, {thumbnail(std::move(first), layout.bounds(false), false), entry});
+  present(sink, layout, {thumbnail(std::move(first), layout.bounds(0), false), entry});
 }
 
 }
@@ -518,28 +544,28 @@ int display_gallery(std::span<const fs::path> paths, Dimensions cell_size, const
 
   GalleryColumns columns;
   for (std::size_t index = 0; index < entries.size();) {
-    const Layout layout(measure_stdout(cell_size), cell_size, true);
-    const auto load = [&](bool right) -> std::optional<Thumbnail> {
+    const Layout layout(measure_stdout(cell_size), cell_size, entries.size());
+    const auto load = [&](int column) -> std::optional<Thumbnail> {
       try {
-        return load_thumbnail(entries[index].path, layout.bounds(right));
+        return load_thumbnail(entries[index].path, layout.bounds(column));
       } catch (const std::exception& error) {
         report_error(entries[index].path, error.what());
         failed = true;
         return std::nullopt;
       }
     };
-    if (columns.use(layout)) {
-      const bool right = columns.next_is_right();
-      const auto preview = load(right);
+    const int column = columns.next(layout);
+    if (layout.position_raster()) {
+      const auto preview = load(column);
       const auto& entry = entries[index++];
-      if (preview) columns.present(sink, layout, {*preview, entry}, right);
+      if (preview) columns.present(sink, layout, {*preview, entry}, column);
       continue;
     }
-    const auto left = load(false);
+    const auto left = load(0);
     const auto& left_entry = entries[index++];
     if (!left) continue;
-    if (layout.right_column && index < entries.size()) {
-      const auto right = load(true);
+    if (layout.columns > 1 && index < entries.size()) {
+      const auto right = load(1);
       const auto& right_entry = entries[index++];
       if (right) {
         present(sink, layout, {*left, left_entry}, Tile{*right, right_entry});

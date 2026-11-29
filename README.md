@@ -1,7 +1,7 @@
 # sixel-viz
 
 `si` puts photos and video in your terminal using SIXEL. Open a file on its own
-or browse a folder of images and video previews in two columns.
+or browse a folder of images and video previews in a grid that fits the terminal.
 
 [Project homepage and user guide](https://dyne.org/sixel-viz/)
 
@@ -70,15 +70,18 @@ si 'first photo.jpg' 'second photo.jpg'
 
 A single video or animated GIF plays silently once. Press Ctrl+C to stop
 playback and return to the shell. For a folder, `si` shows the media files
-one level deep. Folders, wildcard matches, and lists of files use two columns,
-oldest first. Batch videos show a frame at about 10% of the clip with a play
-symbol. When the timing or seek is unavailable, `si` uses the first frame.
+one level deep. Folders, wildcard matches, and lists of files show the oldest files first.
+The gallery fits one preview column per 40 terminal cells, with at least one
+column. An 80-cell window fits two columns and a 120-cell window fits three.
+Batch videos show a frame at about 10% of the clip with a play symbol. When the timing or seek is unavailable, `si` uses the first frame.
 
 A caption shows the capture date, or the file's modification date, followed
 by its size and a path relative to the current directory. Sizes use B, K, M,
-and G in steps of 1024. In a batch, each caption sits directly below its preview
-with a blank line before the next tile in that column. In the terminal, the
-next preview goes into whichever column ends higher.
+and G in steps of 1024. In a terminal with measured pixel dimensions, the caption sits on
+the first text row below the preview. When pixel dimensions are unavailable,
+or the terminal is too short for cursor positioning, it sits immediately above.
+The next preview goes into the shortest column. Resizing the terminal changes
+the layout for previews that have yet to be drawn.
 
 ```text
 03/02/01 1.5M photos/cat.jpg
@@ -102,8 +105,8 @@ setting takes whole pixels in `WIDTHxHEIGHT` form.
 During playback, `si` refits the picture when you resize the window and
 restores the shell screen when playback ends. With redirected stdout, a single
 still keeps its native display size and motion writes every frame without
-pacing. Redirected batches use rows in an estimated 80-column grid. Long
-captions can be shortened to fit a terminal column. Redirected captions
+pacing. Redirected batches use rows in an estimated 80-column grid. A narrow terminal column
+shows just the filename if the full caption would overflow. Redirected captions
 include the full paths.
 
 Usage errors exit with status 2. Media or output errors exit with status 1 and

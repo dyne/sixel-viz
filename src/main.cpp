@@ -44,7 +44,7 @@ Options:
   --           Treat the following arguments as paths, even if they start with '-'.
 
 A single video or animated GIF plays silently once. Press Ctrl+C to stop it.
-Folders are scanned one level deep. Batches show previews in two columns.
+Folders are scanned one level deep. Gallery columns fit the terminal width.
 Quote patterns you want si to expand. Patterns support *, ?, and bracket sets.
 Set SI_CELL_SIZE=WIDTHxHEIGHT to override the estimated terminal cell size.
 

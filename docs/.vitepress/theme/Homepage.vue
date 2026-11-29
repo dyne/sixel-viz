@@ -17,7 +17,7 @@ const guides = [
     <section class="intro" aria-labelledby="intro-title">
       <div class="pitch">
         <h1 id="intro-title">Photos and video <em>in your terminal.</em></h1>
-        <p>Give <code>si</code> a folder and it draws a two-column contact sheet. Open a file on its own to see the photo or play the clip.</p>
+        <p>Give <code>si</code> a folder and it draws a contact sheet that fits your terminal. Open a file on its own to see the photo or play the clip.</p>
         <a class="dyne-button" :href="withBase('/guide/')">Install si</a>
         <div class="downloads" aria-label="Installer downloads">
           <a :href="withBase('/install.sh')" download>Download Bash installer</a>
