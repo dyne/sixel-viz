@@ -407,10 +407,6 @@ private:
 
 #endif
 
-bool same_size(Dimensions a, Dimensions b) {
-  return a.width == b.width && a.height == b.height;
-}
-
 }
 
 void SeekKeys::press(SeekDirection direction, TimePoint now) {
@@ -464,7 +460,7 @@ void hold_terminal_frame(TimePoint deadline, Dimensions bounds, const TerminalWa
   while (now < deadline) {
     if (wait.seek_pending && wait.seek_pending()) return;
     const auto viewport = wait.measure();
-    if (viewport && !same_size(viewport->usable_pixels, bounds) && wait.now() < deadline) {
+    if (viewport && viewport->usable_pixels != bounds && wait.now() < deadline) {
       bounds = viewport->usable_pixels;
       repaint(bounds);
     }
@@ -508,8 +504,7 @@ struct TerminalPlayback::State {
     const auto new_bounds = view.usable_pixels;
     const auto picture = fit_frame(frame, new_bounds, pixels);
     const Dimensions size{static_cast<int>(picture.width), static_cast<int>(picture.height)};
-    if (raster && (!same_size(*raster, size) || !same_size(bounds, new_bounds) ||
-                   !same_size(viewport.cells, view.cells))) {
+    if (raster && (*raster != size || bounds != new_bounds || viewport.cells != view.cells)) {
       control(clear_screen, true);
       status_text.clear();
     }
