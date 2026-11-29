@@ -12,7 +12,7 @@
 #include <cerrno>
 #include <csignal>
 #include <fcntl.h>
-#include <poll.h>
+#include <sys/select.h>
 #include <termios.h>
 #include <unistd.h>
 #endif
@@ -117,14 +117,20 @@ Result probe_stdout() {
 }
 #else
 Result query_tty(int fd) {
+  if (fd >= FD_SETSIZE) return Result::unknown;
   if (write(fd, primary_da.data(), primary_da.size()) != static_cast<ssize_t>(primary_da.size())) return Result::unknown;
   DeviceAttributes reply;
   const auto deadline = Clock::now() + timeout;
-  pollfd input{fd, POLLIN, 0};
   for (int ms; (ms = remaining_ms(deadline)) > 0;) {
-    const int ready = poll(&input, 1, ms);
+    // macOS poll() reports /dev/tty as invalid. select() can wait on it
+    // when the gallery needs the controlling terminal with redirected output.
+    fd_set input;
+    FD_ZERO(&input);
+    FD_SET(fd, &input);
+    timeval wait{ms / 1000, (ms % 1000) * 1000};
+    const int ready = select(fd + 1, &input, nullptr, nullptr, &wait);
     if (ready < 0 && errno == EINTR) continue;
-    if (ready <= 0 || !(input.revents & POLLIN)) break;
+    if (ready <= 0) break;
     unsigned char byte;
     const auto count = read(fd, &byte, 1);
     if (count < 0 && (errno == EINTR || errno == EAGAIN)) continue;
@@ -147,7 +153,7 @@ Result probe_tty(int fd) {
     if (sigprocmask(SIG_BLOCK, &blocked, &previous) == 0) {
       auto raw = saved;
       raw.c_lflag &= ~(ICANON | ECHO | ECHONL);
-      raw.c_cc[VMIN] = 0;
+      raw.c_cc[VMIN] = 1;
       raw.c_cc[VTIME] = 0;
       if (tcsetattr(fd, TCSANOW, &raw) == 0) {
         result = query_tty(fd);

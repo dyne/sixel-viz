@@ -24,7 +24,6 @@ extern "C" {
 #include <vector>
 
 #include <fcntl.h>
-#include <poll.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
@@ -118,11 +117,8 @@ public:
       check_interrupt();
       if (result == TB_ERR_NO_EVENT || result == TB_ERR_NEED_MORE ||
           ((result == TB_ERR_POLL || result == TB_ERR_READ) && tb_last_errno() == EINTR)) continue;
-      if (result == TB_ERR) {
-        // termbox2 also returns TB_ERR for a partial UTF-8 key or end of input.
-        pollfd input{fd_, 0, 0};
-        if (poll(&input, 1, 0) >= 0 && !(input.revents & (POLLHUP | POLLERR | POLLNVAL))) continue;
-      }
+      // termbox2 also returns TB_ERR for a partial UTF-8 key or end of input.
+      if (result == TB_ERR && tcgetpgrp(fd_) == getpgrp()) continue;
       check_termbox(result, "read gallery input");
       return event;
     }
