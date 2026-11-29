@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -50,6 +51,9 @@ public:
   std::optional<DisplayFrame> next_frame();
   std::optional<std::int64_t> declared_frame_count() const;
   AVRational frame_rate() const;
+  std::optional<std::chrono::microseconds> duration() const;
+  std::optional<DisplayFrame> seek(std::int64_t first_pts, std::chrono::microseconds position,
+                                  const std::function<void()>& check_interrupt);
   // Call after decoding the first frame to include frame-level EXIF tags.
   std::optional<CaptureTime> capture_time() const;
   bool is_video() const;

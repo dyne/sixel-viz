@@ -21,6 +21,7 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/error.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/mathematics.h>
 #include <libavutil/opt.h>
 #include <libavutil/parseutils.h>
 #include <libavutil/pixdesc.h>
@@ -333,16 +334,16 @@ struct MediaDecoder::State {
     }
   }
 
-  std::optional<DisplayFrame> next_frame() {
+  bool receive_frame() {
     while (true) {
       const int received = avcodec_receive_frame(codec.get(), frame.get());
-      if (received == AVERROR_EOF) return std::nullopt;
+      if (received == AVERROR_EOF) return false;
       if (received != AVERROR(EAGAIN)) {
         check(received, "decode media frame");
         if (frame->flags & AV_FRAME_FLAG_CORRUPT) {
           throw std::runtime_error("decoded media frame is corrupt");
         }
-        return convert();
+        return true;
       }
 
       if (draining) throw std::runtime_error("media decoder did not finish draining");
@@ -357,6 +358,39 @@ struct MediaDecoder::State {
         draining = true;
       }
     }
+  }
+
+  std::optional<DisplayFrame> next_frame() {
+    if (!receive_frame()) return std::nullopt;
+    return convert();
+  }
+
+  std::optional<DisplayFrame> seek_frame(std::int64_t target,
+                                         const std::function<void()>& check_interrupt) {
+    check_interrupt();
+    if (av_seek_frame(input.get(), stream_index, target, AVSEEK_FLAG_BACKWARD) < 0) {
+      return std::nullopt;
+    }
+    avcodec_flush_buffers(codec.get());
+    draining = false;
+
+    // Decode from the preceding keyframe without converting skipped pictures
+    // to RGB. Retain the last picture in case the target is near the end.
+    std::unique_ptr<AVFrame, FreeAv<av_frame_free>> previous{av_frame_alloc()};
+    if (!previous) throw std::bad_alloc{};
+    for (;;) {
+      check_interrupt();
+      if (!receive_frame()) break;
+      if (frame->best_effort_timestamp != AV_NOPTS_VALUE &&
+          frame->best_effort_timestamp >= target) {
+        return convert();
+      }
+      av_frame_unref(previous.get());
+      av_frame_move_ref(previous.get(), frame.get());
+    }
+    if (!previous->buf[0]) return std::nullopt;
+    frame.swap(previous);
+    return convert();
   }
 
   std::filesystem::path path;
@@ -389,6 +423,24 @@ std::optional<std::int64_t> MediaDecoder::declared_frame_count() const {
 AVRational MediaDecoder::frame_rate() const {
   auto* input = state_->input.get();
   return av_guess_frame_rate(input, input->streams[state_->stream_index], nullptr);
+}
+
+std::optional<std::chrono::microseconds> MediaDecoder::duration() const {
+  const auto* stream = state_->input->streams[state_->stream_index];
+  const auto duration = stream->duration > 0 && stream->time_base.num > 0 && stream->time_base.den > 0
+      ? av_rescale_q(stream->duration, stream->time_base, AV_TIME_BASE_Q)
+      : state_->input->duration;
+  if (duration <= 0) return std::nullopt;
+  return std::chrono::microseconds{duration};
+}
+
+std::optional<DisplayFrame> MediaDecoder::seek(std::int64_t first_pts, std::chrono::microseconds position,
+                                               const std::function<void()>& check_interrupt) {
+  const auto time_base = state_->input->streams[state_->stream_index]->time_base;
+  if (position.count() < 0 || time_base.num <= 0 || time_base.den <= 0) return std::nullopt;
+  const auto ticks = av_rescale_q_rnd(position.count(), AV_TIME_BASE_Q, time_base, AV_ROUND_DOWN);
+  if (ticks < 0 || first_pts > std::numeric_limits<std::int64_t>::max() - ticks) return std::nullopt;
+  return state_->seek_frame(first_pts + ticks, check_interrupt);
 }
 
 std::optional<CaptureTime> MediaDecoder::capture_time() const {

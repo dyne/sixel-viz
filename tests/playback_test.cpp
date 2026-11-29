@@ -291,6 +291,43 @@ void check_cancel_before_pending() {
   }
 }
 
+void check_seek_keys() {
+  using enum si::SeekDirection;
+  si::SeekKeys keys;
+  const auto start = std::chrono::steady_clock::time_point{};
+  int repeat = 0;
+  for (const int skip : {10, 20, 30, 40, 50, 60, 60}) {
+    keys.press(forward, start + 80ms * repeat++);
+    require(keys.pending() && keys.take() == std::chrono::seconds{skip} && !keys.pending(),
+            "arrow repeats did not accelerate and drain");
+  }
+  keys.press(forward, start + 2s);
+  keys.press(forward, start + 2100ms);
+  require(keys.take() == 30s, "queued keys did not combine or reset after a pause");
+  keys.press(backward, start + 2200ms);
+  require(keys.take() == -10s, "changing arrow direction did not reset the skip");
+  require(si::playback_status({3661s, 7200s}, 25) == "01:01:01 / 02:00:00 [#  ]",
+          "playback status failed to fit a narrow window");
+  require(si::playback_status({5s, {}}, 19) == "00:00:05 / --:--:--",
+          "missing duration should render as unknown");
+}
+
+void check_seek_bounds(const std::filesystem::path& path) {
+  si::MediaDecoder decoder(path);
+  const auto first = decoder.next_frame();
+  require(first && first->pts == 0 && decoder.duration() == 100s,
+          "unexpected seek fixture timeline");
+  const auto check_interrupt = [] {};
+  const auto last = decoder.seek(*first->pts, 100s - 1us, check_interrupt);
+  require(last && last->pts == 99750 && !decoder.next_frame(),
+          "seek near the end did not return the last displayable picture");
+  const auto rewind = decoder.seek(*first->pts, 0us, check_interrupt);
+  require(rewind && rewind->pts == first->pts && rewind->rgb == first->rgb,
+          "rewinding after EOF did not restore the first picture");
+  const auto next = decoder.next_frame();
+  require(next && next->pts == 250, "decoding did not resume after the landed picture");
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -304,6 +341,10 @@ int main(int argc, char** argv) {
     }
     if (test == "cancel_before_pending") {
       check_cancel_before_pending();
+      return 0;
+    }
+    if (test == "seek_keys") {
+      check_seek_keys();
       return 0;
     }
     require(argc == 3, "fixture or capture path is required");
@@ -336,6 +377,8 @@ int main(int argc, char** argv) {
       check_redirected_bytes(argv[2]);
     } else if (test == "resize") {
       check_resize(argv[2]);
+    } else if (test == "seek_bounds") {
+      check_seek_bounds(argv[2]);
     } else {
       throw std::runtime_error("unknown playback case");
     }

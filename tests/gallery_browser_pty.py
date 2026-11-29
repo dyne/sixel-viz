@@ -14,6 +14,8 @@ import tempfile
 import termios
 import time
 
+from installed_media import read_picture
+
 
 ENTER_SCREEN = b"\x1b[?1049h"
 LEAVE_SCREEN = b"\x1b[?1049l"
@@ -115,23 +117,31 @@ class Terminal:
         assert size, packet[:80]
         return tuple(map(int, size.groups()))
 
+    def picture_has_color(self, end, expected):
+        start = self.output.rindex(b"\x1bP", 0, end)
+        _, pixels = read_picture(self.output, start, self.picture_size(end))
+        return all(abs(actual - reference) <= 12 for actual, reference in zip(pixels[0][0], expected))
+
     def confirm_sixel(self):
         self.through(b"\x1b[c")
         assert ENTER_SCREEN not in self.output
         self.send(b"\x1b[?63;1;2;4;6c")
 
-    def finish(self, code=0):
+    def finish(self, code=0, gallery=True):
         self.through(RESULT + str(code).encode() + b"\r\n")
         assert os.waitstatus_to_exitcode(os.waitpid(self.pid, 0)[1]) == 0
         self.pid = None
         entered = self.output.index(ENTER_SCREEN)
         left = self.output.index(LEAVE_SCREEN)
-        mouse_disabled = self.output.index(DISABLE_MOUSE, left)
         result = self.output.index(RESULT)
-        assert entered < self.output.index(ENABLE_MOUSE) < left < mouse_disabled < result
-        assert SHOW_CURSOR in self.output[entered:left]
         assert self.output.count(ENTER_SCREEN) == self.output.count(LEAVE_SCREEN) == 1
         assert b"si: " not in self.output
+        if not gallery:
+            assert entered < left < result and self.output[left:result] == LEAVE_SCREEN + SHOW_CURSOR
+            return b""
+        mouse_disabled = self.output.index(DISABLE_MOUSE, left)
+        assert entered < self.output.index(ENABLE_MOUSE) < left < mouse_disabled < result
+        assert SHOW_CURSOR in self.output[entered:left]
         if self.redirect:
             assert not self.output[mouse_disabled + len(DISABLE_MOUSE):result]
             return self.selection.read_bytes()
@@ -240,6 +250,52 @@ def video_preview(program, work, fixture):
         assert terminal.finish() == b"'photos/clip.mkv'\n"
 
 
+def standalone_seek(program, work, fixture):
+    clip = Path(fixture).with_name("seek-timeline.mkv")
+    with Terminal(program, work, [str(clip)]) as terminal:
+        terminal.confirm_sixel()
+        frame = terminal.pictures(1)
+        assert terminal.picture_has_color(frame, (255, 0, 0))
+        start = terminal.through(b"\x1b[2;1H\x1b[2K00:00:00 / 00:01:40 [", frame)
+
+        def seek(keys, label, color, after):
+            terminal.send(keys)
+            position = terminal.through(label, after)
+            frame = terminal.output.rindex(b"\x1bP", after, position)
+            packet = RASTER.match(terminal.output, frame)
+            assert packet is not None and terminal.picture_has_color(packet.end(), color)
+            return position
+
+        forward = seek(b"\x1b[C", b"00:00:10 / 00:01:40 [##", (0, 255, 0), start)
+        elapsed = terminal.through(b"00:00:11 / 00:01:40", forward)
+        backward = seek(b"\x1b[D", b"00:00:01 / 00:01:40", (255, 0, 0), elapsed)
+        seek(b"\x1b[C" * 3, b"00:01:01 / 00:01:40 [##############", (255, 255, 255), backward)
+        terminal.send(b"q")
+        terminal.finish(gallery=False)
+
+
+def gallery_seek(program, work, fixture):
+    make_catalog(work, Path(fixture).with_name("seek-timeline.mkv"), [b"seek.mkv"])
+    with Terminal(program, work, ["-i", "photos"], redirect=True) as terminal:
+        terminal.confirm_sixel()
+        terminal.pictures(1)
+        terminal.resize(40, 12)
+        terminal.send(b"\rp")
+        time_line = terminal.through(b"00:01:40")
+        terminal.send(b"\x1bOC")
+        after = time_line
+        deadline = time.monotonic() + 3
+        while True:
+            after = terminal.pictures(1, after)
+            assert time.monotonic() < deadline, "gallery seek did not land promptly"
+            if terminal.picture_has_color(after, (0, 255, 0)):
+                break
+        terminal.send(b"\x1b")
+        terminal.through(b">[x] seek.mkv", after)
+        terminal.send(b"q")
+        assert terminal.finish() == b"'photos/seek.mkv'\n"
+
+
 def shell_round_trip(program, work, fixture):
     cwd = work / "cwd"
     cwd.mkdir()
@@ -296,6 +352,10 @@ if __name__ == "__main__":
             still_preview(program, work, fixture)
         elif case == "video_preview":
             video_preview(program, work, fixture)
+        elif case == "video_seek":
+            gallery_seek(program, work, fixture)
+        elif case == "standalone_seek":
+            standalone_seek(program, work, fixture)
         elif case == "escape":
             shell_round_trip(program, work, fixture)
         elif case == "q_empty":

@@ -12,6 +12,7 @@ namespace si {
 namespace {
 
 using TimePoint = PlaybackClock::TimePoint;
+using Clock = std::chrono::steady_clock;
 using Microseconds = std::chrono::microseconds;
 using namespace std::chrono_literals;
 
@@ -29,6 +30,15 @@ std::optional<Microseconds> media_time(std::int64_t ticks, AVRational time_base)
   const Microseconds scaled{av_rescale_q(ticks, time_base, microsecond_base)};
   if (scaled <= 0us || scaled > maximum_offset) return std::nullopt;
   return scaled;
+}
+
+std::optional<Microseconds> timestamp_offset(std::int64_t pts, std::int64_t start, AVRational base) {
+  if (pts < start) return std::nullopt;
+  if (pts == start) return 0us;
+  // Subtract without signed overflow even if the input starts at a negative PTS.
+  const auto ticks = static_cast<std::uint64_t>(pts) - static_cast<std::uint64_t>(start);
+  if (ticks > std::numeric_limits<std::int64_t>::max()) return std::nullopt;
+  return media_time(static_cast<std::int64_t>(ticks), base);
 }
 
 Microseconds fallback_interval(AVRational rate) {
@@ -73,15 +83,11 @@ private:
   }
 
   std::optional<Microseconds> offset_from_anchor(const DisplayFrame& frame) const {
-    if (!anchor_pts_ || !frame.pts || *frame.pts <= *anchor_pts_ ||
+    if (!anchor_pts_ || !frame.pts ||
         frame.time_base.num != anchor_base_.num || frame.time_base.den != anchor_base_.den) {
       return std::nullopt;
     }
-    // Unsigned subtraction also handles anchors and timestamps of opposite signs.
-    const auto ticks = static_cast<std::uint64_t>(*frame.pts) -
-                       static_cast<std::uint64_t>(*anchor_pts_);
-    if (ticks > std::numeric_limits<std::int64_t>::max()) return std::nullopt;
-    const auto elapsed = media_time(static_cast<std::int64_t>(ticks), frame.time_base);
+    const auto elapsed = timestamp_offset(*frame.pts, *anchor_pts_, frame.time_base);
     if (!elapsed || *elapsed > maximum_offset - anchor_offset_) return std::nullopt;
     return anchor_offset_ + *elapsed;
   }
@@ -99,39 +105,102 @@ void hold_until(const PlaybackClock& clock, TimePoint until, const DisplayFrame&
 
 }
 
-void play_once(DisplayFrame held, DisplayFrame pending, AVRational frame_rate,
+void play_once(DisplayFrame held, std::optional<DisplayFrame> pending, AVRational frame_rate,
                const NextFrame& next_frame, const PresentFrame& present,
                const PlaybackClock* clock) {
   if (!clock) {
     present(held);
-    present(pending);
+    if (!pending) pending = next_frame();
+    if (!pending) return;
+    present(*pending);
     while (const auto next = next_frame()) present(*next);
     return;
   }
 
   Timeline timeline{held, frame_rate};
-  auto offset = timeline.advance(pending);
   const auto origin = clock->now();
   present(held);
+  if (!pending) pending = next_frame();
+  if (!pending) {
+    hold_until(*clock, deadline(clock->now(), timeline.final_duration(held)), held);
+    return;
+  }
+  auto offset = timeline.advance(*pending);
   while (true) {
     auto next = next_frame();
     const auto starts = deadline(origin, offset);
     if (!next) {
       hold_until(*clock, starts, held);
-      present(pending);
+      present(*pending);
       // With no successor, hold the fully written picture for its display interval.
-      const auto ends = deadline(clock->now(), timeline.final_duration(pending));
-      hold_until(*clock, ends, pending);
+      const auto ends = deadline(clock->now(), timeline.final_duration(*pending));
+      hold_until(*clock, ends, *pending);
       return;
     }
 
     offset = timeline.advance(*next);
     hold_until(*clock, starts, held);
     if (clock->now() < deadline(origin, offset)) {
-      present(pending);
-      held = std::move(pending);
+      present(*pending);
+      held = std::move(*pending);
     }
     pending = std::move(*next);
+  }
+}
+
+void play_video(MediaDecoder& decoder, DisplayFrame first, std::optional<DisplayFrame> second,
+                const VideoPlayback& output) {
+  struct SeekLanded {
+    DisplayFrame frame;
+    Microseconds position;
+  };
+  const auto first_pts = first.pts;
+  const auto time_base = first.time_base;
+  auto duration = decoder.duration();
+  if (duration && *duration > maximum_offset) duration.reset();
+  const auto limit = duration.value_or(maximum_offset);
+  const auto rate = decoder.frame_rate();
+  Microseconds start_position{};
+  for (;;) {
+    const auto start = Clock::now();
+    const auto progress = [&] {
+      const auto elapsed = std::chrono::duration_cast<Microseconds>(Clock::now() - start);
+      return PlaybackProgress{start_position + std::min(elapsed, limit - start_position), duration};
+    };
+    const auto seek_if_requested = [&] {
+      const auto skip = output.take_skip();
+      if (skip == 0s || !first_pts) return;
+      const auto end = duration ? *duration - 1us : limit;
+      const auto current = std::min(progress().position, end);
+      const auto target = std::clamp(current + skip, 0us, end);
+      if (target == current) return;
+      if (auto frame = decoder.seek(*first_pts, target, output.check_interrupt)) {
+        const auto actual = frame->pts ? timestamp_offset(*frame->pts, *first_pts, time_base) : std::nullopt;
+        throw SeekLanded{std::move(*frame), std::min(actual.value_or(target), limit)};
+      }
+    };
+    const PlaybackClock clock{Clock::now, [&](TimePoint until, const DisplayFrame& frame) {
+      do {
+        seek_if_requested();
+        output.show_progress(progress());
+        output.wait_until(std::min(until, Clock::now() + 100ms), frame);
+      } while (Clock::now() < until);
+      seek_if_requested();
+    }};
+    try {
+      play_once(std::move(first), std::move(second), rate,
+          [&] {
+            output.check_interrupt();
+            seek_if_requested();
+            return decoder.next_frame();
+          },
+          [&](const DisplayFrame& frame) { output.present(frame, progress()); }, &clock);
+      return;
+    } catch (SeekLanded& landed) {
+      start_position = landed.position;
+      first = std::move(landed.frame);
+      second.reset();
+    }
   }
 }
 
