@@ -42,7 +42,7 @@ add_library(si_sixel STATIC src/sixel.cpp)
 target_include_directories(si_sixel PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(si_sixel PRIVATE LibSixel::LibSixel)
 
-add_library(si_terminal STATIC src/terminal.cpp src/terminal_playback.cpp)
+add_library(si_terminal STATIC src/terminal.cpp src/terminal_capabilities.cpp src/terminal_playback.cpp)
 target_include_directories(si_terminal PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 if(WIN32)
   target_link_libraries(si_terminal PRIVATE user32)

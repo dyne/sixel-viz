@@ -11,7 +11,7 @@ if(DEFINED build)
 endif()
 
 set(banner "Sixel-Viz ${version} by Jaromil - Copyright (C) 2026 Dyne.org foundation\n")
-set(usage "Usage: si [--] INPUT...\n       si --help\n       si --version\n")
+set(usage "Usage: si [--force-sixel] [--] INPUT...\n       si --help\n       si --version\n")
 set(expected_err "${banner}")
 set(expect_picture FALSE)
 if(case_name MATCHES "^(help|version)$")

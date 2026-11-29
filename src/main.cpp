@@ -1,6 +1,7 @@
 #include "build_version.hpp"
 #include "gallery.hpp"
 #include "sixel.hpp"
+#include "terminal.hpp"
 #include "terminal_playback.hpp"
 
 #include <cerrno>
@@ -31,7 +32,7 @@ namespace {
 constexpr int media_error = 1;
 constexpr int usage_error = 2;
 constexpr int interrupted_error = 130;
-constexpr auto usage = "Usage: si [--] INPUT...\n"
+constexpr auto usage = "Usage: si [--force-sixel] [--] INPUT...\n"
                        "       si --help\n"
                        "       si --version\n";
 constexpr auto help = R"(
@@ -39,6 +40,7 @@ View local images and play videos in a SIXEL-capable terminal.
 Each INPUT can be a file, folder, or wildcard pattern.
 
 Options:
+  --force-sixel  Skip the terminal capability check.
   --help       Show this help.
   --version    Show the build and component versions.
   --           Treat the following arguments as paths, even if they start with '-'.
@@ -58,11 +60,13 @@ Examples:
 using Argument = std::wstring_view;
 constexpr Argument help_option = L"--help";
 constexpr Argument version_option = L"--version";
+constexpr Argument force_option = L"--force-sixel";
 constexpr Argument end_options = L"--";
 #else
 using Argument = std::string_view;
 constexpr Argument help_option = "--help";
 constexpr Argument version_option = "--version";
+constexpr Argument force_option = "--force-sixel";
 constexpr Argument end_options = "--";
 #endif
 
@@ -107,8 +111,11 @@ int run(int argc, const Argument::value_type* const* argv) {
   }
 
   std::cerr << si::banner << '\n';
-  const bool options_ended = argc > 1 && Argument{argv[1]} == end_options;
-  const int operand_index = options_ended ? 2 : 1;
+  int operand_index = 1;
+  const bool force_sixel = operand_index < argc && Argument{argv[operand_index]} == force_option;
+  if (force_sixel) ++operand_index;
+  const bool options_ended = operand_index < argc && Argument{argv[operand_index]} == end_options;
+  if (options_ended) ++operand_index;
   if (argc <= operand_index) {
     std::cerr << usage;
     return usage_error;
@@ -135,6 +142,7 @@ int run(int argc, const Argument::value_type* const* argv) {
     for (int i = operand_index; i < argc; ++i) paths.emplace_back(Argument{argv[i]});
     av_log_set_level(AV_LOG_QUIET);
     prepare_stdout();
+    if (!force_sixel) si::check_sixel_output();
     const si::SixelSink sink{write_stdout, [] { return std::fflush(stdout) == 0; }};
     return si::display_gallery(paths, *cell_size, sink);
   } catch (const si::PlaybackQuit&) {

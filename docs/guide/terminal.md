@@ -18,7 +18,13 @@ The remote machine reads the files and sends SIXEL graphics back through the SSH
 
 ## If the image doesn't appear
 
-Try a single local image in a SIXEL-capable terminal. If the terminal displays escape characters or leaves the picture blank, check whether your emulator supports SIXEL and whether graphics are enabled. `si --help` can confirm that the executable runs, even in a text-only terminal.
+Before drawing, `si` asks your terminal whether it supports SIXEL. If it reports “this terminal does not advertise SIXEL support”, check whether your terminal emulator supports SIXEL and whether graphics are enabled.
+
+“Could not confirm SIXEL support” means `si` didn't receive a usable reply in time. Both messages stop the command before it sends an image. If you know this terminal can draw SIXEL, you can skip the check for one command:
+
+```sh
+si --force-sixel photo.jpg
+```
 
 If `si` reports a media error, check the filename and try a known image. A file containing only audio has no video frame to display.
 
@@ -41,7 +47,7 @@ si photo.jpg > photo.six
 cat photo.six
 ```
 
-The first command saves the SIXEL stream with its caption. The second sends it to the current terminal for display. The startup banner and errors go to standard error.
+Redirection to a file or pipe skips the capability check. The first command saves the SIXEL stream with its caption. The second sends it to the current terminal for display. The startup banner and errors go to standard error.
 
 A redirected still keeps its native display size. For video, `si` writes every frame without playback delays. A redirected batch uses rows in an estimated 80-column grid and includes the full caption paths.
 
@@ -50,6 +56,6 @@ A redirected still keeps its native display size. For video, `si` writes every f
 | Status | Meaning |
 | --- | --- |
 | 0 | The command completed, or you quit playback with `q` or `Esc`. |
-| 1 | A media or output error occurred. Read the message on standard error. |
+| 1 | The terminal check failed, or a media or output error occurred. Read the message on standard error. |
 | 2 | The command line was invalid. Run `si --help` to check the syntax. |
 | 130 | Ctrl+C interrupted playback. |
