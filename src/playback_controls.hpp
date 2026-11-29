@@ -31,6 +31,7 @@ private:
   std::atomic<int> pending_{0};
 };
 
+std::string format_playback_time(std::optional<std::chrono::microseconds> time);
 std::string playback_status(PlaybackProgress progress, int columns);
 // Return the zero-based cell row just below the raster.
 int playback_status_row(const Viewport& view, int raster_height, int raster_row = 0);

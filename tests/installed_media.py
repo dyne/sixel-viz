@@ -204,7 +204,8 @@ def verify_gallery(command, work, fixtures):
                 f"preview pixel ({x}, {y}) was {pixels[y][x]}, expected {expected}")
     old_label = caption(old, "03/02/01", "gallery/old.jpg")
     clip_label = caption(clip, "07/06/15", "gallery/clip.mkv", "1.5K")
-    row = b"\n" + old_label.ljust(40) + clip_label + b"\n\n"
+    details = b"size 32 x 16 - length 00:00:00"
+    row = b"\n" + old_label.ljust(40) + clip_label + b"\n" + b" " * 40 + details + b"\n\n"
     require(folder_output.startswith(row, offset),
             f"incorrect date, order or alignment: {folder_output[offset:offset + 95]!r}")
     offset, _ = read_picture(folder_output, offset + len(row), (8, 4))
@@ -213,10 +214,12 @@ def verify_gallery(command, work, fixtures):
 
     # Use the 16 px video and 4 px PNG to isolate layout from JPEG orientation.
     mixed = run_si(command, work, str(clip), str(poster))
-    _, pixels = read_picture(mixed, 0, (328, 16))
+    offset, pixels = read_picture(mixed, 0, (328, 16))
     require(pixels[2][321] == BLACK and all(abs(actual - ref) <= 8
             for actual, ref in zip(pixels[14][321], (255, 32, 64))),
             "expected the shorter preview at the bottom of the composed raster")
+    require(mixed[offset:].endswith(b"\n" + details + b"\n\n"),
+            "metadata must follow the left-column video caption")
 
     single_match = run_si(command, work, "gallery/[o]l?.jpg")
     picture = PICTURE.match(single_match)

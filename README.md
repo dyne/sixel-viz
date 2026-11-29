@@ -115,9 +115,11 @@ the first text row below the preview. When pixel dimensions are unavailable,
 or the terminal is too short for cursor positioning, it sits immediately above.
 The next preview goes into the shortest column. Resizing the terminal changes
 the layout for previews that have yet to be drawn.
+Video captions add the frame size and total duration on the next line.
 
 ```text
-03/02/01 1.5M photos/cat.jpg
+03/02/01 1.5M photos/clip.mp4
+size 1920 x 1080 - length 00:02:34
 
 ```
 
