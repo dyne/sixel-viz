@@ -6,7 +6,8 @@ or browse a folder of images and video previews in a grid that fits the terminal
 **It works over SSH.** Install `si` on the remote machine where your files are,
 log in and run `si photos/`. The only display requirement on your computer
 is a terminal with SIXEL support. An ordinary SSH session carries the pictures,
-even when the remote machine has no desktop.
+even when the remote machine has no desktop. On a Linux desktop, you can
+[start xterm in VT340 mode](#check-rendering-in-a-terminal) before connecting.
 
 [Project homepage and user guide](https://dyne.org/sixel-viz/)
 
@@ -261,12 +262,13 @@ images. The output should stay above the prompt. Play
 `tests/fixtures/resize-motion.gif`, resize the window while it plays, and make
 sure the shell is usable when it finishes. Repeat with a video and Ctrl+C.
 
-To try SIXEL in XTerm, open it in VT340 mode.
+On a Linux desktop with a SIXEL-enabled build of xterm, open a VT340 window:
 
 ```sh
-xterm -ti vt340 -xrm '*decTerminalID: 340' -xrm '*sixelScrolling: true'
+xterm -xrm '*decTerminalID: vt340'
 ```
 
+Run `si` in the new window, or start your SSH session there to view remote files.
 On macOS, use a SIXEL-capable iTerm2 profile. On Windows, run `si.exe` from a
 SIXEL-capable Windows Terminal profile.
 
