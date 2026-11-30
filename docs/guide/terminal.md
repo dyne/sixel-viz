@@ -1,5 +1,15 @@
 # Terminal and output
 
+## Use xterm on Linux
+
+On your local Linux desktop, start a SIXEL-enabled build of xterm in VT340 mode:
+
+```sh
+xterm -xrm '*decTerminalID: vt340'
+```
+
+In the new window, run `si photo.jpg` to view a local file, or start your SSH session there to view files on another machine.
+
 ## View files over SSH
 
 Open a SIXEL-capable terminal on your computer and log in to the remote machine as usual:

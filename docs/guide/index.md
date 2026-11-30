@@ -20,6 +20,8 @@ curl -fsSL https://dyne.org/sixel-viz/install.sh | bash
 
 Run `~/.local/bin/si` directly or put `~/.local/bin` on your `PATH` to use `si` from any directory.
 
+If you use xterm on your Linux desktop, [open it in VT340 mode](./terminal#use-xterm-on-linux) to display SIXEL images.
+
 On both platforms, `~/.local/bin/si` launches the executable in `~/.local/lib/sixel-viz/current/`. Set `SI_PREFIX` to choose a different install prefix and add its `bin/` directory to your `PATH`.
 
 ## Windows x86-64
